@@ -1,0 +1,25 @@
+{
+  "profiles": {
+    "kids": {
+      "token_path": "secrets/token_kids.json",
+      "made_for_kids": true,
+      "category_id": "27",
+      "schedule_slots_local": ["11:00", "17:30", "21:00"],
+      "description": "Autonomous Kids Educational & Moral Shorts (COPPA selfDeclaredMadeForKids=True)"
+    },
+    "streamers": {
+      "token_path": "secrets/token_streamers.json",
+      "made_for_kids": false,
+      "category_id": "20",
+      "schedule_slots_local": ["13:00", "19:00", "22:30"],
+      "description": "Transformative Streamer Commentary Shorts (General Audience)"
+    },
+    "comedy": {
+      "token_path": "secrets/token_comedy.json",
+      "made_for_kids": false,
+      "category_id": "23",
+      "schedule_slots_local": ["12:30", "18:30", "21:30"],
+      "description": "Judge Jumbo's Jungle Pitch 3D Animal Comedy Shorts (General Audience)"
+    }
+  }
+}

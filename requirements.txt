@@ -1,0 +1,34 @@
+# Core orchestration & HTTP
+requests>=2.32.0
+python-dotenv>=1.0.1
+yt-dlp>=2025.1.0
+
+# Local transcription (GPU CUDA / CPU)
+faster-whisper>=1.1.0
+av>=11,<17
+
+# Bundled FFmpeg binary fallback (prebuilt wheel, no MSVC needed)
+imageio-ffmpeg>=0.5.1
+
+# YouTube Data API v3 & OAuth 2.0
+google-api-python-client>=2.150.0
+google-auth>=2.35.0
+google-auth-oauthlib>=1.2.1
+google-auth-httplib2>=0.2.0
+
+# Primary human-sounding TTS ($0, no GPU VRAM) + local fallbacks
+edge-tts>=7.0.0
+pyttsx3>=2.90
+
+# Local autonomous Kids AI Shorts image generation (prebuilt wheels)
+diffusers>=0.31.0
+transformers>=4.46.0
+accelerate>=1.0.0
+safetensors>=0.4.5
+Pillow>=10.4.0
+
+# Web Studio Dashboard & Testing
+fastapi>=0.115.0
+uvicorn>=0.32.0
+httpx>=0.27.0
+pytest>=8.3.0

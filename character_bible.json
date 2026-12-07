@@ -1,0 +1,67 @@
+{
+  "brand_name": "Milo & Pip Wonder Shorts",
+  "art_style_tokens": "3D Pixar-style storybook illustration, soft warm lighting, expressive eyes, vibrant child-friendly colors, clean background, no text, no watermark",
+  "negative_prompt": "text, watermark, logo, signature, scary, horror, violence, blood, creepy, weapons, distorted anatomy, extra limbs, photorealistic adult, dark gritty",
+  "characters": [
+    {
+      "name": "Milo",
+      "role": "curious little red panda explorer",
+      "visual_tokens": "Milo, a cute curious little red panda explorer with fluffy russet fur, big warm expressive eyes, a tiny teal adventure backpack, and round explorer goggles perched on his forehead"
+    },
+    {
+      "name": "Pip",
+      "role": "friendly glowing firefly scientist",
+      "visual_tokens": "Pip, a tiny friendly glowing golden firefly scientist with delicate translucent wings, warm amber lantern glow, and miniature round brass spectacles"
+    }
+  ],
+  "curated_themes": [
+    {
+      "topic": "Why Saturn Has Sparkling Ice Rings",
+      "genre": "fun_fact",
+      "pillar": "space",
+      "takeaway": "Saturn's rings are made of billions of floating ice and rock pieces orbiting in space."
+    },
+    {
+      "topic": "Milo and the Patient Little Acorn",
+      "genre": "story",
+      "pillar": "moral_story",
+      "takeaway": "Big trees grow from tiny seeds when you give them patience and daily care."
+    },
+    {
+      "topic": "How Octopuses Change Color Like Magic",
+      "genre": "fun_fact",
+      "pillar": "animals",
+      "takeaway": "Octopuses use tiny color-shifting skin cells called chromatophores to hide and stay safe."
+    },
+    {
+      "topic": "Why T-Rex Had Tiny Helper Arms",
+      "genre": "fun_fact",
+      "pillar": "dinosaurs",
+      "takeaway": "Every body part in nature adapts for balance, grip, and survival."
+    },
+    {
+      "topic": "Pip Learns How Rainbows Form After Rain",
+      "genre": "fun_fact",
+      "pillar": "everyday_science",
+      "takeaway": "Raindrops act like tiny prisms that split white sunlight into seven bright colors."
+    },
+    {
+      "topic": "Milo Shares His Umbrella in the Forest",
+      "genre": "story",
+      "pillar": "moral_story",
+      "takeaway": "Sharing what you have turns a rainy day into a warm adventure with friends."
+    },
+    {
+      "topic": "Why Honeybees Dance to Talk",
+      "genre": "fun_fact",
+      "pillar": "animals",
+      "takeaway": "Honeybees do a waggle dance to show their hive mates the exact direction of flowers."
+    },
+    {
+      "topic": "Milo Fixes a Broken Bridge Together",
+      "genre": "story",
+      "pillar": "moral_story",
+      "takeaway": "Teamwork solves big problems that feel too hard to fix alone."
+    }
+  ]
+}

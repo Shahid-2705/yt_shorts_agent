@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Local binaries & models
+tools/
+models/
+
+# Runtime data, inputs, outputs & secrets
+.env
+.env.*
+!.env.example
+data/
+inbox/
+rendered_shorts/
+quarantine/
+secrets/
+client_secrets*.json
+token*.json
+*.pem
+*.key

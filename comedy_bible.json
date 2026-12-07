@@ -1,0 +1,69 @@
+{
+  "series_title": "Judge Jumbo's Jungle Pitch",
+  "art_style_tokens": "3D stylized cartoon animation, cinematic warm studio rim lighting, expressive exaggerated facial reactions, crisp vibrant colors, clean shallow depth-of-field background, no text, no watermark",
+  "negative_prompt": "text, watermark, logo, signature, lion, white gangster suit, auction gavel, photorealistic blood, horror, extra limbs, distorted face, blurry",
+  "forbidden_tropes": [
+    "sheru",
+    "lion",
+    "white suit",
+    "gangster",
+    "boli",
+    "auction"
+  ],
+  "cast": {
+    "jumbo": {
+      "name": "Jumbo",
+      "role": "street-smart Indian elephant investor",
+      "visual_tokens": "Jumbo, a street-smart Indian elephant investor wearing a royal-blue Nehru jacket and round gold spectacles, sitting calmly behind a sleek mahogany startup desk"
+    },
+    "zippy": {
+      "name": "Zippy",
+      "role": "caffeinated squirrel CEO founder",
+      "visual_tokens": "Zippy, a wide-eyed hyper-caffeinated red squirrel CEO wearing a tiny crooked necktie and holding an oversized espresso cup"
+    },
+    "slo": {
+      "name": "Slo",
+      "role": "sleepy sloth startup intern",
+      "visual_tokens": "Slo, a half-asleep three-toed sloth intern wearing a crooked headset and holding a melting sticky note"
+    },
+    "rani": {
+      "name": "Rani",
+      "role": "dramatic peacock influencer",
+      "visual_tokens": "Rani, a theatrical shimmering blue peacock influencer wearing oversized pink sunglasses and holding a glowing ring-light selfie stick"
+    }
+  },
+  "premise_seeds": [
+    {
+      "title": "Zero-Gravity Chai Startup",
+      "founder": "zippy",
+      "setting": "Jungle Shark Tank pitch room",
+      "hook": "Zippy pitches Wi-Fi-enabled chai cups that scream when your tea gets cold.",
+      "escalation": "He reveals the cup costs forty thousand rupees and needs three cloud subscriptions just to sip.",
+      "twist": "Jumbo takes one sip of regular roadside masala chai and calmly offers Zippy two peanuts for ninety percent equity."
+    },
+    {
+      "title": "The Two-Second Nap App",
+      "founder": "slo",
+      "setting": "Tech Courtroom arbitration desk",
+      "hook": "Slo pitches an app that pays employees to blink slowly during Monday Zoom meetings.",
+      "escalation": "Halfway through his own slide deck, Slo falls asleep standing up while auto-billing Jumbo for cloud hosting.",
+      "twist": "Jumbo stamps the clipboard 'Approved for Sleep, Denied for Funding' and steals Slo's pillow."
+    },
+    {
+      "title": "Algorithm Perfume for Followers",
+      "founder": "rani",
+      "setting": "Viral Trend Roast studio",
+      "hook": "Rani sprays glitter perfume claiming it makes the YouTube algorithm fall in love instantly.",
+      "escalation": "Her ring-light blinds the whole room while her follower counter proudly reads twelve bots and her cousin.",
+      "twist": "Jumbo adjusts his gold spectacles and says the only thing going viral here is the sneezing fit."
+    },
+    {
+      "title": "AI Homework Excuse Generator",
+      "founder": "zippy",
+      "setting": "Jungle Shark Tank pitch room",
+      "hook": "Zippy unveils a smart collar that invents ninety excuses before your boss even asks.",
+      "escalation": "When Jumbo asks for last quarter's revenue, the collar loudly blames a solar eclipse and a hungry goat.",
+      "twist": "Jumbo deadpans that his mom invented better excuses in 1998 for free."
+    }
+  ]
+}

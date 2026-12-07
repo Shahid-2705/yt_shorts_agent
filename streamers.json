@@ -1,0 +1,141 @@
+{
+  "max_video_age_days": 21,
+  "max_download_duration_sec": 360,
+  "slice_duration_sec": 240,
+  "playlist_scan_limit": 6,
+  "default_clips_per_run": 3,
+  "streamers": [
+    {
+      "name": "IShowSpeed",
+      "channel_urls": [
+        "https://www.youtube.com/@IShowSpeed/streams",
+        "https://www.youtube.com/@IShowSpeed/videos"
+      ],
+      "attribution": "Original stream moment by IShowSpeed — transformative commentary & reaction analysis"
+    },
+    {
+      "name": "N3on",
+      "channel_urls": [
+        "https://www.youtube.com/@N3on/streams",
+        "https://kick.com/n3on/videos"
+      ],
+      "attribution": "Original stream moment by N3on — transformative commentary & reaction analysis"
+    },
+    {
+      "name": "Nick Eh 30",
+      "channel_urls": [
+        "https://www.twitch.tv/nickeh30/videos?filter=archives&sort=time",
+        "https://www.youtube.com/@NickEh30/videos"
+      ],
+      "attribution": "Original stream moment by Nick Eh 30 — transformative commentary & reaction analysis"
+    },
+    {
+      "name": "Kai Cenat",
+      "channel_urls": [
+        "https://www.twitch.tv/kaicenat/videos?filter=archives&sort=time",
+        "https://www.youtube.com/@KaiCenatLive/videos"
+      ],
+      "attribution": "Original stream moment by Kai Cenat — transformative commentary & reaction analysis"
+    },
+    {
+      "name": "CaseOh",
+      "channel_urls": [
+        "https://www.twitch.tv/caseoh_/videos?filter=archives&sort=time",
+        "https://www.youtube.com/@caseoh_/videos"
+      ],
+      "attribution": "Original stream moment by CaseOh — transformative commentary & reaction analysis"
+    },
+    {
+      "name": "xQc",
+      "channel_urls": [
+        "https://www.twitch.tv/xqc/videos?filter=archives&sort=time",
+        "https://kick.com/xqc/videos"
+      ],
+      "attribution": "Original stream moment by xQc — transformative commentary & reaction analysis"
+    },
+    {
+      "name": "Jynxzi",
+      "channel_urls": [
+        "https://www.twitch.tv/jynxzi/videos?filter=archives&sort=time"
+      ],
+      "attribution": "Original stream moment by Jynxzi — transformative commentary & reaction analysis"
+    },
+    {
+      "name": "Clix",
+      "channel_urls": [
+        "https://www.twitch.tv/clix/videos?filter=archives&sort=time"
+      ],
+      "attribution": "Original stream moment by Clix — transformative commentary & reaction analysis"
+    },
+    {
+      "name": "Plaqueboymax",
+      "channel_urls": [
+        "https://www.twitch.tv/plaqueboymax/videos?filter=archives&sort=time"
+      ],
+      "attribution": "Original stream moment by Plaqueboymax — transformative commentary & reaction analysis"
+    },
+    {
+      "name": "Adin Ross",
+      "channel_urls": [
+        "https://kick.com/adinross/videos"
+      ],
+      "attribution": "Original stream moment by Adin Ross — transformative commentary & reaction analysis"
+    },
+    {
+      "name": "JasonTheWeen",
+      "channel_urls": [
+        "https://www.twitch.tv/jasontheween/videos?filter=archives&sort=time"
+      ],
+      "attribution": "Original stream moment by JasonTheWeen — transformative commentary & reaction analysis"
+    },
+    {
+      "name": "Lacy",
+      "channel_urls": [
+        "https://www.twitch.tv/lacy/videos?filter=archives&sort=time"
+      ],
+      "attribution": "Original stream moment by Lacy — transformative commentary & reaction analysis"
+    },
+    {
+      "name": "StableRonaldo",
+      "channel_urls": [
+        "https://www.twitch.tv/stableronaldo/videos?filter=archives&sort=time"
+      ],
+      "attribution": "Original stream moment by StableRonaldo — transformative commentary & reaction analysis"
+    },
+    {
+      "name": "Sketch",
+      "channel_urls": [
+        "https://www.twitch.tv/thesketchreal/videos?filter=archives&sort=time"
+      ],
+      "attribution": "Original stream moment by Sketch — transformative commentary & reaction analysis"
+    },
+    {
+      "name": "Ludwig",
+      "channel_urls": [
+        "https://www.youtube.com/@ludwig/streams"
+      ],
+      "attribution": "Original stream moment by Ludwig — transformative commentary & reaction analysis"
+    },
+    {
+      "name": "TimTheTatman",
+      "channel_urls": [
+        "https://www.youtube.com/@TimTheTatman/streams"
+      ],
+      "attribution": "Original stream moment by TimTheTatman — transformative commentary & reaction analysis"
+    },
+    {
+      "name": "DrDisRespect",
+      "channel_urls": [
+        "https://www.youtube.com/@DrDisRespect/streams"
+      ],
+      "attribution": "Original stream moment by DrDisRespect — transformative commentary & reaction analysis"
+    },
+    {
+      "name": "Valkyrae",
+      "channel_urls": [
+        "https://www.youtube.com/@Valkyrae/streams"
+      ],
+      "attribution": "Original stream moment by Valkyrae — transformative commentary & reaction analysis"
+    }
+  ]
+}
