@@ -142,19 +142,23 @@ def _print_job_summary(state) -> int:
     if state.kids_plan:
         print(f"Topic:         {state.kids_plan.topic}")
         print(f"Scenes:        {len(state.kids_plan.scenes)}")
+    if getattr(state, "source_age_hours", None) is not None:
+        print(f"Source Age:    {state.source_age_hours:.1f} hours")
     if state.rendered_video_path:
         print(f"Output:        {state.rendered_video_path} ({state.rendered_duration_sec:.2f}s)")
     if state.transform_plan and state.transform_plan.main_clip_duration_sec > 0:
         tp = state.transform_plan
         intro_seg = round(tp.intro_duration_sec + 0.2, 2) if tp.intro_duration_sec > 0 else 0.0
         outro_seg = round(tp.outro_duration_sec + 0.3, 2) if tp.outro_duration_sec > 0 else 0.0
+        if tp.intro_hook_text:
+            print(f"Top Headline:  {tp.intro_hook_text} ({len(tp.intro_hook_text)} chars)")
         print(
             f"Sandwich:      intro={intro_seg:.2f}s (tts={tp.intro_duration_sec:.2f}s) | "
             f"main_clip={tp.main_clip_duration_sec:.2f}s | "
             f"outro={outro_seg:.2f}s (tts={tp.outro_duration_sec:.2f}s)"
         )
     if state.seo:
-        print(f"Title:         {state.seo.title}")
+        print(f"Title:         {state.seo.title} ({len(state.seo.title)} chars)")
         print(f"Publish At:    {state.seo.scheduled_publish_at_utc}")
     if state.compliance:
         print(

@@ -411,7 +411,20 @@ class YouTubeShortsAgent:
                 except TypeError:
                     local_mp4 = self.streamer_fetcher.download_bounded_clip(cand)
                 state.source_attribution = cand.attribution
-                state.log("discover", f"Selected {cand.creator}: {cand.title}", url=cand.url)
+                state.creator_name = cand.creator
+                state.source_age_hours = getattr(cand, "upload_age_hours", None)
+                age_str = (
+                    f"{state.source_age_hours:.1f}h old"
+                    if state.source_age_hours is not None
+                    else "age unknown"
+                )
+                print(f"[discover] Selected {cand.creator}: {cand.title} ({age_str})")
+                state.log(
+                    "discover",
+                    f"Selected {cand.creator}: {cand.title} ({age_str})",
+                    url=cand.url,
+                    upload_age_hours=state.source_age_hours,
+                )
                 return cand, local_mp4
             except Exception as exc:
                 last_err = exc
@@ -514,7 +527,7 @@ class YouTubeShortsAgent:
                 top_headline=transform_plan.intro_hook_text,
                 intro_wav=transform_plan.intro_audio_path,
                 outro_wav=transform_plan.outro_audio_path,
-                max_duration_sec=self.settings.max_short_duration_sec,
+                max_duration_sec=min(32.0, self.settings.max_short_duration_sec),
             )
             state.rendered_duration_sec = sandwich.total_duration_sec
             transform_plan.main_clip_duration_sec = sandwich.main_duration_sec
@@ -816,7 +829,7 @@ class YouTubeShortsAgent:
         # Safe default transformative workflow for clippings:
         # 3-part sequential sandwich (Intro hook WAV -> 100% original clip -> Outro reaction WAV)
         fallback_intro = "Bro really thought he'd get away with that play."
-        fallback_outro = "Nobody in chat saw that coming. Would you have panicked right there?"
+        fallback_outro = "Chat actually lost it. Was that fair or way too far?"
 
         system_prompt = build_clipper_commentary_prompt(include_segment_selection=False)
         user_prompt = (
@@ -829,10 +842,11 @@ class YouTubeShortsAgent:
                 str(
                     data.get("top_headline")
                     or data.get("intro_hook_text")
-                    or (clip.hook_title if clip else "Unreal Stream Moment")
+                    or (clip.hook_title if clip else "Wait Until You See This")
                 ),
-                fallback=(clip.hook_title if clip else "Unreal Stream Moment"),
-                max_chars=32,
+                fallback=(clip.hook_title if clip else "Wait Until You See This"),
+                max_chars=30,
+                max_words=6,
             )
             raw_intro = str(data.get("intro_hook_speech", "")).strip()
             raw_outro = str(
@@ -843,18 +857,23 @@ class YouTubeShortsAgent:
             )
         except LocalLLMError:
             top_headline = format_top_headline(
-                clip.hook_title if clip else "Unreal Stream Moment",
-                max_chars=32,
+                clip.hook_title if clip else "Wait Until You See This",
+                max_chars=30,
+                max_words=6,
             )
             raw_intro = fallback_intro
             raw_outro = fallback_outro
             synthetic_flag = self.settings.default_contains_synthetic_media
 
         intro_speech = sanitize_clipper_line(
-            raw_intro, min_words=6, max_words=10, fallback=fallback_intro
+            raw_intro, min_words=6, max_words=9, fallback=fallback_intro
         )
         outro_speech = sanitize_clipper_line(
-            raw_outro, min_words=9, max_words=14, fallback=fallback_outro
+            raw_outro,
+            min_words=8,
+            max_words=12,
+            fallback=fallback_outro,
+            require_question=True,
         )
 
         intro_wav, intro_dur, outro_wav, outro_dur = synthesize_sandwich_audio(

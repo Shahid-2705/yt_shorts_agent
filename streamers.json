@@ -1,4 +1,6 @@
 {
+  "preferred_fresh_hours": 12,
+  "max_age_hours": 72,
   "max_video_age_days": 21,
   "max_download_duration_sec": 360,
   "slice_duration_sec": 240,

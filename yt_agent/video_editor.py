@@ -242,6 +242,53 @@ def _has_audio_stream(
     return bool(re.search(r"Stream\s+#\d+:\d+.*:\s+Audio:", info))
 
 
+def detect_leading_silence(
+    media_path: Path,
+    start_sec: float = 0.0,
+    duration_sec: float = 10.0,
+    ffmpeg_bin: str = "",
+    min_silence_sec: float = 0.35,
+    noise_db: float = -36.0,
+) -> float:
+    """Returns seconds of leading dead air (> min_silence_sec) to trim at start_sec, leaving 0.08s lead-in."""
+    if duration_sec <= 2.0:
+        return 0.0
+    ff = resolve_ffmpeg_bin(ffmpeg_bin)
+    probe_dur = min(duration_sec, 8.0)
+    cmd = [
+        ff,
+        "-hide_banner",
+        "-ss",
+        f"{max(0.0, start_sec):.3f}",
+        "-t",
+        f"{probe_dur:.3f}",
+        "-i",
+        str(media_path),
+        "-vn",
+        "-af",
+        f"silencedetect=noise={noise_db:.1f}dB:d={min_silence_sec:.2f}",
+        "-f",
+        "null",
+        "-",
+    ]
+    try:
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+    except Exception:
+        return 0.0
+
+    stderr = proc.stderr.decode("utf-8", errors="replace")
+    m_start = re.search(r"silence_start:\s*(-?\d+(?:\.\d+)?)", stderr)
+    m_end = re.search(r"silence_end:\s*(\d+(?:\.\d+)?)", stderr)
+    if not m_start or not m_end:
+        return 0.0
+
+    s_start = float(m_start.group(1))
+    s_end = float(m_end.group(1))
+    if s_start <= 0.15 and s_end > min_silence_sec and (duration_sec - s_end) >= 2.0:
+        return round(max(0.0, s_end - 0.08), 3)
+    return 0.0
+
+
 def _format_ass_time(seconds: float) -> str:
     seconds = max(0.0, seconds)
     hrs = int(seconds // 3600)
@@ -662,6 +709,7 @@ class ShortsVideoEditor:
         outro_wav: Optional[Path] = None,
         max_duration_sec: float = 58.0,
         clip_layout: Optional[str] = None,
+        trim_leading_silence: bool = True,
     ) -> SandwichRenderResult:
         """Renders 3-part sequential Short: Intro Hook -> 100% Streamer Clip -> Outro Reaction."""
         ff = resolve_ffmpeg_bin(self.ffmpeg_bin)
@@ -671,6 +719,22 @@ class ShortsVideoEditor:
             if clip_layout and clip_layout.strip().lower() in VALID_CLIP_LAYOUTS
             else self.clip_layout
         )
+
+        has_src_audio = _has_audio_stream(
+            source_video, ffprobe_bin=self.ffprobe_bin, ffmpeg_bin=ff
+        )
+        raw_clip_dur = max(1.0, end_sec - start_sec)
+        if trim_leading_silence and has_src_audio:
+            trim_offset = detect_leading_silence(
+                source_video,
+                start_sec=start_sec,
+                duration_sec=raw_clip_dur,
+                ffmpeg_bin=ff,
+            )
+            min_keep = min(12.0, raw_clip_dur) if raw_clip_dur >= 12.0 else max(2.0, raw_clip_dur * 0.5)
+            if trim_offset > 0.0 and (end_sec - (start_sec + trim_offset)) >= min_keep:
+                start_sec = round(start_sec + trim_offset, 3)
+                raw_clip_dur = max(1.0, end_sec - start_sec)
 
         intro_wav_dur = (
             probe_duration(intro_wav, ffprobe_bin=self.ffprobe_bin, ffmpeg_bin=ff)
@@ -687,7 +751,6 @@ class ShortsVideoEditor:
         outro_seg_dur = round(outro_wav_dur + 0.3, 3) if outro_wav_dur > 0 else 4.0
 
         # Ensure total duration <= max_duration_sec without truncating TTS
-        raw_clip_dur = max(1.0, end_sec - start_sec)
         budget_for_main = max_duration_sec - intro_seg_dur - outro_seg_dur
         if budget_for_main < 1.0:
             scale = max_duration_sec / max(1.0, intro_seg_dur + outro_seg_dur + 1.0)
@@ -722,10 +785,6 @@ class ShortsVideoEditor:
         outro_png = output_video.with_name(f"{output_video.stem}_outro_frame.png")
         self._extract_frame(ff, source_video, start_sec, intro_png)
         self._extract_frame(ff, source_video, max(start_sec, adjusted_end - 0.15), outro_png)
-
-        has_src_audio = _has_audio_stream(
-            source_video, ffprobe_bin=self.ffprobe_bin, ffmpeg_bin=ff
-        )
 
         try:
             cmd_inputs: List[str] = [

@@ -18,15 +18,67 @@ def _parse_utc_offset(offset_str: str) -> timezone:
     return timezone(sign * timedelta(hours=int(hours_s), minutes=int(mins_s)))
 
 
-def format_shorts_title(raw_title: str) -> str:
+def format_shorts_title(raw_title: str, max_total_chars: int = 100) -> str:
     """Places #Shorts cleanly at the END of the title so the hook leads on mobile."""
-    cleaned = re.sub(r"(?i)#shorts\b", "", raw_title or "")
-    cleaned = " ".join(cleaned.split()).strip(" -|:")
+    cleaned = re.sub(r"(?i)#\s*shorts\b", "", raw_title or "")
+    cleaned = " ".join(cleaned.split()).strip(" -|:#")
     if not cleaned:
         cleaned = "Must-See Moment"
     suffix = " #Shorts"
-    max_body = 100 - len(suffix)
-    return f"{cleaned[:max_body].rstrip()}{suffix}"
+    max_body = max(12, int(max_total_chars) - len(suffix))
+    if len(cleaned) <= max_body:
+        return f"{cleaned}{suffix}"
+    words = cleaned.split()
+    kept: List[str] = []
+    for w in words:
+        cand = " ".join([*kept, w])
+        if len(cand) <= max_body:
+            kept.append(w)
+        else:
+            break
+    body = " ".join(kept) if kept else cleaned[:max_body].rstrip()
+    body = body.rstrip(" ,;:-|") or cleaned[:max_body].rstrip()
+    return f"{body}{suffix}"
+
+
+def extract_streamer_name(state: AgentState) -> str:
+    """Resolves streamer creator name from AgentState or source attribution."""
+    if getattr(state, "creator_name", "").strip():
+        return state.creator_name.strip()
+    attribution = state.source_attribution or (
+        state.transform_plan.source_attribution if state.transform_plan else ""
+    )
+    match = re.search(r"Original stream moment by ([^—\-\n]+)", attribution or "", re.IGNORECASE)
+    if match:
+        return match.group(1).strip()
+    return ""
+
+
+def format_streamer_shorts_title(
+    raw_title: str,
+    streamer_name: str,
+    fallback_hook: str = "Instantly Regretted This...",
+    max_total_chars: int = 55,
+) -> str:
+    """Formats a <=55 char mobile-safe streamer title starting with streamer name + tension + #Shorts."""
+    cleaned = re.sub(r"(?i)#\s*shorts\b", "", raw_title or "")
+    # Strip accidental CJK characters from bilingual local LLMs
+    cleaned = re.sub(r"[\u3000-\u9fff\uf900-\ufaff]+", " ", cleaned)
+    cleaned = " ".join(cleaned.split()).strip(" -|:#")
+    creator = " ".join((streamer_name or "").split()).strip()
+    hook = re.sub(r"[\u3000-\u9fff\uf900-\ufaff]+", " ", fallback_hook or "")
+    hook = " ".join(hook.split()).strip(" -|:#") or "Instantly Regretted This..."
+
+    if creator:
+        if not cleaned:
+            cleaned = f"{creator} {hook}"
+        elif not cleaned.lower().startswith(creator.lower()):
+            cleaned = f"{creator} {cleaned}"
+        else:
+            rest = cleaned[len(creator) :].lstrip(" -|:")
+            cleaned = f"{creator} {rest}".strip() if rest else f"{creator} {hook}"
+
+    return format_shorts_title(cleaned, max_total_chars=max_total_chars)
 
 
 def compute_next_publish_slot_utc(
@@ -79,19 +131,48 @@ class SEOPackager:
             state.transform_plan.source_attribution if state.transform_plan else ""
         )
 
-        system_prompt = (
-            "You are a YouTube Shorts growth strategist. Generate high-CTR, non-clickbait SEO metadata. "
-            "Rules: title must be <= 88 chars with the curiosity hook FIRST and #Shorts at the END; "
-            "description must be concise and authentic; tags must be 5-10 relevant keywords. "
-            "Return JSON with keys: title, description, tags (list)."
+        streamer_name = extract_streamer_name(state)
+        is_streamer = (
+            state.episode_genre == "streamer_clip"
+            or (state.profile == "streamers" and state.source_kind == "clip")
+            or bool(streamer_name)
         )
-        user_prompt = (
-            f"Source kind: {state.source_kind}\n"
-            f"Hook idea: {state.selected_clip.hook_title if state.selected_clip else state.source_path.stem}\n"
-            f"Transcript excerpt: {transcript_preview}\n"
-            f"Commentary: {commentary}\n"
-            f"Recent channel analytics insight: {analytics_hint}\n"
-        )
+        top_headline = state.transform_plan.intro_hook_text if state.transform_plan else ""
+
+        if is_streamer:
+            system_prompt = (
+                "You are a viral YouTube Shorts growth strategist for streamer reaction clips. "
+                "Generate high-CTR, non-clickbait SEO metadata. "
+                "Rules: write strictly in English (no non-English/CJK characters); title MUST start with "
+                "the streamer's name followed by immediate tension "
+                "(e.g., 'IShowSpeed Instantly Regretted This... #Shorts'), MUST stay <= 55 chars total "
+                "including ' #Shorts' at the end so it never cuts off on mobile Shorts feeds; "
+                "description must be concise and authentic; tags must be 5-10 relevant keywords. "
+                "Return JSON with keys: title, description, tags (list)."
+            )
+            user_prompt = (
+                f"Source kind: {state.source_kind}\n"
+                f"Streamer name: {streamer_name or 'Creator'}\n"
+                f"Top headline: {top_headline}\n"
+                f"Hook idea: {state.selected_clip.hook_title if state.selected_clip else state.source_path.stem}\n"
+                f"Transcript excerpt: {transcript_preview}\n"
+                f"Commentary: {commentary}\n"
+                f"Recent channel analytics insight: {analytics_hint}\n"
+            )
+        else:
+            system_prompt = (
+                "You are a YouTube Shorts growth strategist. Generate high-CTR, non-clickbait SEO metadata. "
+                "Rules: title must be <= 88 chars with the curiosity hook FIRST and #Shorts at the END; "
+                "description must be concise and authentic; tags must be 5-10 relevant keywords. "
+                "Return JSON with keys: title, description, tags (list)."
+            )
+            user_prompt = (
+                f"Source kind: {state.source_kind}\n"
+                f"Hook idea: {state.selected_clip.hook_title if state.selected_clip else state.source_path.stem}\n"
+                f"Transcript excerpt: {transcript_preview}\n"
+                f"Commentary: {commentary}\n"
+                f"Recent channel analytics insight: {analytics_hint}\n"
+            )
 
         try:
             data = self.llm.chat_json(system_prompt, user_prompt, temperature=0.5)
@@ -104,11 +185,19 @@ class SEOPackager:
                 if state.selected_clip
                 else state.source_path.stem.replace("_", " ").title()
             )
-            raw_title = base_name
+            raw_title = f"{streamer_name} {base_name}".strip() if is_streamer and streamer_name else base_name
             description = commentary or f"Breakdown of {base_name}."
             tags = ["Shorts", "breakdown", "explained"]
 
-        title = format_shorts_title(raw_title)
+        if is_streamer:
+            title = format_streamer_shorts_title(
+                raw_title,
+                streamer_name=streamer_name,
+                fallback_hook=top_headline or "Instantly Regretted This...",
+                max_total_chars=55,
+            )
+        else:
+            title = format_shorts_title(raw_title)
 
         if state.source_kind == "clip" and attribution:
             if attribution.lower() not in description.lower():

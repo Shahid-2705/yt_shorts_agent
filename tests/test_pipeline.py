@@ -22,7 +22,12 @@ from yt_agent.compliance_gate import MonetizationComplianceGate
 from yt_agent.config import Settings
 from yt_agent.llm_client import LocalLLMClient
 from yt_agent.pipeline import YouTubeShortsAgent
-from yt_agent.seo_packager import SEOPackager, compute_next_publish_slot_utc, format_shorts_title
+from yt_agent.seo_packager import (
+    SEOPackager,
+    compute_next_publish_slot_utc,
+    format_shorts_title,
+    format_streamer_shorts_title,
+)
 from yt_agent.state import (
     AgentState,
     KidsEpisodePlan,
@@ -36,6 +41,7 @@ from yt_agent.streamer_fetcher import (
     StreamerClipFetcher,
     StreamerVideoCandidate,
     cap_commentary_words,
+    clamp_hype_segment,
     compute_download_window,
     format_top_headline,
     sanitize_clipper_line,
@@ -1309,6 +1315,243 @@ def test_render_clipper_sandwich_zoom_fill_and_loudnorm(tmp_path: Path):
     )
     assert m is not None
     assert float(m.group(1)) > -20.0
+
+
+def test_fresh_upload_ranking_prefers_under_12h_and_skips_processed(tmp_path: Path):
+    cfg_path = tmp_path / "streamers.json"
+    cfg_path.write_text(
+        json.dumps(
+            {
+                "preferred_fresh_hours": 12,
+                "max_age_hours": 72,
+                "playlist_scan_limit": 6,
+                "streamers": [
+                    {
+                        "name": "IShowSpeed",
+                        "channel_urls": ["https://www.youtube.com/@IShowSpeed/streams"],
+                    },
+                    {
+                        "name": "N3on",
+                        "channel_urls": ["https://www.youtube.com/@N3on/streams"],
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    settings = Settings(db_path=tmp_path / "state.db", streamers_path=cfg_path)
+    store = AnalyticsStore(settings.db_path)
+    # Processed 2h-old video must be skipped
+    store.mark_source_processed("https://www.youtube.com/watch?v=seen2h", "IShowSpeed")
+    fetcher = StreamerClipFetcher(settings=settings, store=store)
+
+    now = datetime(2026, 12, 7, 12, 0, 0, tzinfo=timezone.utc)
+    ts_2h = int(now.timestamp() - 2 * 3600)
+    ts_4h = int(now.timestamp() - 4 * 3600)
+    ts_36h = int(now.timestamp() - 36 * 3600)
+    ts_90h = int(now.timestamp() - 90 * 3600)
+
+    class FakeProc:
+        def __init__(self, lines):
+            self.returncode = 0
+            self.stdout = ("\n".join(lines)).encode("utf-8")
+            self.stderr = b""
+
+    def fake_runner(cmd, **_kw):
+        url = cmd[-1]
+        if "IShowSpeed" in url:
+            return FakeProc(
+                [
+                    json.dumps({"id": "seen2h", "title": "Already Clipped", "duration": 300, "timestamp": ts_2h}),
+                    json.dumps({"id": "speed36h", "title": "36h Old Stream", "duration": 600, "timestamp": ts_36h}),
+                    json.dumps({"id": "speed90h", "title": "Too Old Stream", "duration": 600, "timestamp": ts_90h}),
+                ]
+            )
+        if "N3on" in url:
+            return FakeProc(
+                [
+                    json.dumps({"id": "neon4h", "title": "4h Fresh Stream", "duration": 400, "timestamp": ts_4h}),
+                ]
+            )
+        return FakeProc([])
+
+    cands = fetcher.discover_candidates(runner=fake_runner, now_utc=now)
+    ids = [c.video_id for c in cands]
+    assert "seen2h" not in ids
+    assert "speed90h" not in ids
+    assert ids == ["neon4h", "speed36h"]
+    assert cands[0].upload_age_hours == pytest.approx(4.0, abs=0.05)
+    assert cands[1].upload_age_hours == pytest.approx(36.0, abs=0.05)
+
+
+def test_tight_18_32s_pacing_clamping_and_leading_silence_trim(tmp_path: Path):
+    # Clamp rules: target 14-24s, hard clamp [12s, 25s]
+    s_long, e_long = clamp_hype_segment(5.0, 50.0, total_duration=90.0, anchor_sec=28.0)
+    assert 12.0 <= (e_long - s_long) <= 25.0
+
+    s_short, e_short = clamp_hype_segment(10.0, 14.0, total_duration=90.0, anchor_sec=12.0)
+    assert 12.0 <= (e_short - s_short) <= 25.0
+
+    # Generate 24s video with 1.0s leading silence followed by 23s of 440Hz tone
+    ff = resolve_ffmpeg_bin()
+    src_with_silence = tmp_path / "leading_silence_24s.mp4"
+    subprocess.run(
+        [
+            ff,
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=24.0:size=1280x720:rate=30",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=44100:cl=stereo:d=1.0",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=23.0",
+            "-filter_complex",
+            "[1:a][2:a]concat=n=2:v=0:a=1[aout]",
+            "-map",
+            "0:v",
+            "-map",
+            "[aout]",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+            str(src_with_silence),
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+    settings = Settings(
+        output_dir=tmp_path / "out",
+        quarantine_dir=tmp_path / "quarantine",
+        db_path=tmp_path / "state.db",
+        streamers_path=Path("streamers.json"),
+        video_codec="libx264",
+    )
+    store = AnalyticsStore(settings.db_path)
+    fetcher = StreamerClipFetcher(settings=settings, store=store)
+
+    class OverlongSegmentLLM(FakeLLM):
+        def chat_json(self, system_prompt: str, user_prompt: str, temperature=None):
+            res = super().chat_json(system_prompt, user_prompt, temperature=temperature)
+            if "reaction clipper" in system_prompt.lower():
+                res["start_sec"] = 0.0
+                res["end_sec"] = 24.0
+            return res
+
+    class FastSandwichTTS:
+        def synthesize(self, text: str, output_wav: Path):
+            dur = 2.4 if "outro" not in output_wav.stem else 3.3
+            return _make_wav(output_wav, duration_sec=dur)
+
+    cand, plan = fetcher.plan_streamer_clip(
+        media_path=src_with_silence,
+        creator_name="IShowSpeed",
+        attribution="Original stream moment by IShowSpeed",
+        transcript=[TranscriptSegment(start=1.1, end=22.0, text="Bro what just happened right now!")],
+        total_duration=24.0,
+        llm=OverlongSegmentLLM(),  # type: ignore[arg-type]
+        tts=FastSandwichTTS(),  # type: ignore[arg-type]
+        job_id="pace_test",
+    )
+
+    # Leading 1.0s silence should have been trimmed (~0.92s offset)
+    assert cand.start_sec >= 0.6
+    assert 12.0 <= (cand.end_sec - cand.start_sec) <= 25.0
+
+    editor = ShortsVideoEditor(video_codec="libx264")
+    out_mp4 = tmp_path / "out" / "paced_short.mp4"
+    res = editor.render_clipper_sandwich(
+        source_video=src_with_silence,
+        output_video=out_mp4,
+        start_sec=cand.start_sec,
+        end_sec=cand.end_sec,
+        segments=[TranscriptSegment(start=1.1, end=22.0, text="Bro what just happened right now!")],
+        top_headline=plan.intro_hook_text,
+        intro_wav=plan.intro_audio_path,
+        outro_wav=plan.outro_audio_path,
+        max_duration_sec=32.0,
+    )
+    assert 18.0 <= res.total_duration_sec <= 32.0
+    assert 12.0 <= res.main_duration_sec <= 25.0
+
+
+def test_debate_outro_open_loop_headline_and_streamer_seo_title(tmp_path: Path):
+    # Outro MUST end with '?' and reject banned phrases ("Subscribe", "Follow for more", "Here is why")
+    fb_outro = "Chat actually lost it. Was that fair or way too far?"
+    assert sanitize_clipper_line(
+        "Subscribe for more clips right now.",
+        min_words=8,
+        max_words=12,
+        fallback=fb_outro,
+        require_question=True,
+    ).endswith("?")
+    assert sanitize_clipper_line(
+        "Here is why this moment matters so much to everyone.",
+        min_words=8,
+        max_words=12,
+        fallback=fb_outro,
+        require_question=True,
+    ) == fb_outro
+    no_q = sanitize_clipper_line(
+        "Bro literally lost his mind on stream in front of chat.",
+        min_words=8,
+        max_words=12,
+        fallback=fb_outro,
+        require_question=True,
+    )
+    assert no_q.endswith("?")
+
+    headline = format_top_headline("IShowSpeed Instantly Regretted Doing That Backflip", max_chars=30, max_words=6)
+    assert len(headline) <= 30
+    assert len(headline.split()) <= 6
+
+    # Streamer SEO title: starts with streamer name, ends with #Shorts, <= 55 chars
+    formatted = format_streamer_shorts_title(
+        "Instantly Regretted Doing This Wild Backflip On Live Stream # Shorts",
+        streamer_name="IShowSpeed",
+        max_total_chars=55,
+    )
+    assert formatted.startswith("IShowSpeed ")
+    assert formatted.endswith(" #Shorts")
+    assert "# Shorts" not in formatted
+    assert len(formatted) <= 55
+
+    class LongTitleLLM:
+        def chat_json(self, *_args, **_kwargs):
+            return {
+                "title": "Why This Live Stream Moment Broke The Entire Internet Today #Shorts",
+                "description": "Wild reaction clip.",
+                "tags": ["IShowSpeed", "Shorts"],
+            }
+
+    settings = Settings(db_path=tmp_path / "state.db")
+    settings.apply_profile("streamers")
+    packager = SEOPackager(settings=settings, llm=LongTitleLLM())  # type: ignore[arg-type]
+    st = AgentState(
+        job_id="seo_stream_1",
+        source_path=tmp_path / "stream.mp4",
+        source_kind="clip",
+        source_attribution="Original stream moment by IShowSpeed — transformative commentary",
+        creator_name="IShowSpeed",
+        profile="streamers",
+        episode_genre="streamer_clip",
+    )
+    seo = packager.build_package(st, analytics_hint="", already_scheduled_utc=[])
+    assert seo.title.startswith("IShowSpeed ")
+    assert seo.title.endswith(" #Shorts")
+    assert len(seo.title) <= 55
+
 
 
 

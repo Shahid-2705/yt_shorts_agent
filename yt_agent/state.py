@@ -110,6 +110,8 @@ class AgentState:
     source_path: Path
     source_kind: SourceKind
     source_attribution: str = ""
+    creator_name: str = ""
+    source_age_hours: Optional[float] = None
     profile: str = "default"
     episode_genre: str = ""
     made_for_kids: bool = False

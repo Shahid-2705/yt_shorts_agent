@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import shutil
 import subprocess
@@ -19,7 +20,9 @@ from .llm_client import LocalLLMClient, LocalLLMError
 from .state import ClipCandidate, TranscriptSegment, TransformPlan
 from .transcriber import LocalTranscriber
 from .tts_engine import LocalTTSEngine
-from .video_editor import probe_duration, resolve_ffmpeg_bin
+from .video_editor import detect_leading_silence, probe_duration, resolve_ffmpeg_bin
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -30,6 +33,8 @@ class StreamerVideoCandidate:
     url: str
     duration_sec: float
     attribution: str
+    upload_age_hours: Optional[float] = None
+    published_timestamp: Optional[float] = None
 
 
 def cap_commentary_words(script: str, clip_duration_sec: float, words_per_sec: float = 1.8) -> str:
@@ -45,6 +50,9 @@ def cap_commentary_words(script: str, clip_duration_sec: float, words_per_sec: f
 
 
 BANNED_AI_CLICHES = (
+    "here is why",
+    "here's why",
+    "heres why",
     "here is why this moment matters",
     "here's why this moment matters",
     "heres why this moment matters",
@@ -65,12 +73,44 @@ def contains_banned_ai_cliche(text: str) -> Optional[str]:
     for phrase in BANNED_AI_CLICHES:
         if phrase in normalized:
             return phrase
+    if re.search(r"\bsubscribe\b", normalized):
+        return "subscribe"
     return None
 
 
-def pace_sandwich_line(text: str, min_words: int, max_words: int, fallback: str) -> str:
-    """Enforces compact word-count bounds for sequential intro/outro TTS lines."""
-    words = " ".join((text or "").split()).split()
+def pace_sandwich_line(
+    text: str,
+    min_words: int,
+    max_words: int,
+    fallback: str,
+    require_question: bool = False,
+) -> str:
+    """Enforces compact word-count bounds (and optional '?' ending) for intro/outro TTS lines."""
+    cleaned = " ".join((text or "").split())
+    words = cleaned.split()
+
+    if require_question:
+        if not cleaned.endswith("?"):
+            words = " ".join(fallback.split()).split()
+        elif len(words) > max_words:
+            # Try keeping the final question sentence intact if it fits bounds
+            sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", cleaned) if s.strip()]
+            q_sent = sentences[-1] if sentences and sentences[-1].endswith("?") else ""
+            q_words = q_sent.split()
+            if min_words <= len(q_words) <= max_words:
+                words = q_words
+            else:
+                words = " ".join(fallback.split()).split()
+        elif len(words) < min_words:
+            words = " ".join(fallback.split()).split()
+
+        if len(words) > max_words:
+            words = " ".join(fallback.split()).split()[:max_words]
+        out = " ".join(words).rstrip(",;:.")
+        if out and not out.endswith("?"):
+            out += "?"
+        return out
+
     if len(words) < min_words:
         words = " ".join(fallback.split()).split()
     if len(words) > max_words:
@@ -84,26 +124,46 @@ def pace_sandwich_line(text: str, min_words: int, max_words: int, fallback: str)
     return out
 
 
-def sanitize_clipper_line(text: str, min_words: int, max_words: int, fallback: str) -> str:
+def sanitize_clipper_line(
+    text: str,
+    min_words: int,
+    max_words: int,
+    fallback: str,
+    require_question: bool = False,
+) -> str:
     """Rejects robotic AI clichés and enforces human-clipper word pacing."""
     cleaned = " ".join((text or "").split())
     if not cleaned or contains_banned_ai_cliche(cleaned):
         cleaned = fallback
-    return pace_sandwich_line(cleaned, min_words=min_words, max_words=max_words, fallback=fallback)
+    return pace_sandwich_line(
+        cleaned,
+        min_words=min_words,
+        max_words=max_words,
+        fallback=fallback,
+        require_question=require_question,
+    )
 
 
-def format_top_headline(raw: str, fallback: str = "Unreal Stream Moment", max_chars: int = 32) -> str:
-    """Formats a crisp <=32 char Title-Case headline without walls of all-caps."""
-    cleaned = " ".join((raw or "").split()).strip(" \"'.,;:|")
+def format_top_headline(
+    raw: str,
+    fallback: str = "Wait Until You See This",
+    max_chars: int = 30,
+    max_words: int = 6,
+) -> str:
+    """Formats a crisp 4-6 word (<=30 char) Title-Case open-loop headline without all-caps."""
+    cleaned = re.sub(r"[\u3000-\u9fff\uf900-\ufaff]+", " ", raw or "")
+    cleaned = " ".join(cleaned.split()).strip(" \"'.,;:|")
     if not cleaned:
         cleaned = fallback
     if len(cleaned) > 4 and cleaned.isupper():
         cleaned = cleaned.title()
+    words = cleaned.split()
+    if max_words > 0 and len(words) > max_words:
+        cleaned = " ".join(words[:max_words])
     if len(cleaned) <= max_chars:
         return cleaned
-    words = cleaned.split()
     kept: List[str] = []
-    for w in words:
+    for w in cleaned.split():
         candidate = " ".join([*kept, w])
         if len(candidate) <= max_chars:
             kept.append(w)
@@ -116,35 +176,40 @@ def format_top_headline(raw: str, fallback: str = "Unreal Stream Moment", max_ch
 
 def build_clipper_commentary_prompt(
     include_segment_selection: bool = False,
-    min_len: int = 15,
-    max_len: int = 28,
+    min_len: int = 14,
+    max_len: int = 24,
 ) -> str:
     """Builds the anti-cliché human-clipper LLM prompt for streamer/clip commentary."""
     intro_part = (
         "You are a viral YouTube Shorts reaction clipper. Select the single funniest or highest-tension "
-        f"moment between {int(min_len)} and {int(max_len)} seconds (avoid copyrighted sports broadcasts, "
-        "TV/movies, or music videos; prefer gameplay, IRL, or streamer reactions). "
+        f"self-contained peak moment between {int(min_len)} and {int(max_len)} seconds, centered tightly "
+        "around the loudest or funniest payoff rather than a long build-up "
+        "(avoid copyrighted sports broadcasts, TV/movies, or music videos; prefer gameplay, IRL, or streamer reactions). "
         if include_segment_selection
         else "You are a viral YouTube Shorts reaction clipper. "
     )
     json_fields = (
-        "start_sec (float), end_sec (float), hook_title (<= 32 chars), reason (string), "
-        "estimated_retention_score (int 0-100), top_headline (<= 32 chars), "
+        "start_sec (float), end_sec (float), hook_title (<= 30 chars), reason (string), "
+        "estimated_retention_score (int 0-100), top_headline (<= 30 chars), "
         "intro_hook_speech (string), outro_commentary_speech (string)."
         if include_segment_selection
-        else "top_headline (<= 32 chars), intro_hook_speech (string), "
+        else "top_headline (<= 30 chars), intro_hook_speech (string), "
         "outro_commentary_speech (string), contains_synthetic_media (bool)."
     )
     return (
         f"{intro_part}"
-        "Write TWO short, natural spoken commentary lines that wrap the clip with zero voiceover during the clip.\n"
-        "STRICTLY FORBIDDEN phrases (never use): 'Here is why this moment matters', 'In this clip', "
-        "'Let's break this down', 'Follow for more', 'Subscribe for more', 'What happens next will'.\n"
+        "Write TWO short, natural spoken commentary lines in English that wrap the clip with zero voiceover during the clip.\n"
+        "STRICTLY FORBIDDEN words/phrases (never use): 'Subscribe', 'Follow for more', 'Here is why', "
+        "'In this clip', 'Let's break this down', 'What happens next will'.\n"
+        "Use ONLY natural English (ASCII/Latin text, never Chinese or other languages). "
         "Sound like a real human gaming/IRL clipper talking fast to a friend:\n"
-        "- intro_hook_speech: 6 to 10 words (~2.2-3.2s), casual spoken hook using natural contractions "
+        "- top_headline: 4 to 6 punchy open-loop words (<= 30 chars) in Title Case that tease the payoff "
+        "without spoiling it (NO ALL-CAPS).\n"
+        "- intro_hook_speech: 6 to 9 spoken words (~2.2-2.8s), casual spoken hook using natural contractions "
         "(e.g., \"Bro really thought he'd pull this off...\").\n"
-        "- outro_commentary_speech: 9 to 14 words (~3.0-4.5s), deadpan reaction or short comment-bait question.\n"
-        "- top_headline: <= 32 chars, crisp Title Case hook (NO walls of ALL-CAPS text).\n"
+        "- outro_commentary_speech: 8 to 12 spoken words (~3.0-3.8s) that MUST end with a short, "
+        "opinion-splitting debate question ending in '?' (e.g., \"Was that fair or way too far?\") "
+        "to spark comments while the Short loops.\n"
         f"Return JSON: {json_fields}"
     )
 
@@ -188,6 +253,102 @@ def load_streamers_config(path: Path) -> Dict[str, Any]:
     if not path.exists():
         raise FileNotFoundError(f"Missing streamers watchlist at {path}")
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def resolve_freshness_limits(cfg: Dict[str, Any]) -> Tuple[float, float]:
+    """Returns (preferred_fresh_hours, max_age_hours) with 12h/72h defaults."""
+    preferred_fresh_hours = float(cfg.get("preferred_fresh_hours", 12))
+    if "max_age_hours" in cfg:
+        max_age_hours = float(cfg["max_age_hours"])
+    elif "max_video_age_days" in cfg:
+        max_age_hours = float(cfg["max_video_age_days"]) * 24.0
+    else:
+        max_age_hours = 72.0
+    return max(1.0, preferred_fresh_hours), max(1.0, max_age_hours)
+
+
+def extract_upload_age_hours(
+    item: Dict[str, Any],
+    now_utc: Optional[datetime] = None,
+) -> Optional[float]:
+    """Computes video age in hours from yt-dlp timestamp/release_timestamp or upload_date."""
+    now = now_utc or datetime.now(timezone.utc)
+    now_ts = now.timestamp()
+    for key in ("release_timestamp", "timestamp"):
+        raw_ts = item.get(key)
+        if raw_ts is not None and raw_ts != "":
+            try:
+                ts_val = float(raw_ts)
+                if ts_val > 0:
+                    return round(max(0.0, (now_ts - ts_val) / 3600.0), 2)
+            except (TypeError, ValueError):
+                pass
+
+    upload_date = str(item.get("upload_date") or "").strip()
+    if len(upload_date) == 8 and upload_date.isdigit():
+        try:
+            dt_mid = datetime.strptime(upload_date, "%Y%m%d").replace(
+                hour=12, tzinfo=timezone.utc
+            )
+            return round(max(0.0, (now - dt_mid).total_seconds() / 3600.0), 2)
+        except ValueError:
+            return None
+    return None
+
+
+def freshness_tier(age_hours: Optional[float], preferred_fresh_hours: float = 12.0) -> int:
+    """Ranks uploads: 0 (<12h), 1 (<48h), 2 (<max_age), 3 (unknown timestamp)."""
+    if age_hours is None:
+        return 3
+    if age_hours <= preferred_fresh_hours:
+        return 0
+    if age_hours <= 48.0:
+        return 1
+    return 2
+
+
+def clamp_hype_segment(
+    start_sec: float,
+    end_sec: float,
+    total_duration: float,
+    anchor_sec: float = 0.0,
+    target_min: float = 14.0,
+    target_max: float = 24.0,
+    hard_min: float = 12.0,
+    hard_max: float = 25.0,
+) -> Tuple[float, float]:
+    """Clamps segment to [hard_min, hard_max] (target 14-24s) centered around anchor_sec."""
+    if total_duration <= 0:
+        return (0.0, 0.0)
+    if total_duration <= hard_min:
+        s = max(0.0, min(start_sec, max(0.0, total_duration - 1.0)))
+        e = min(total_duration, end_sec)
+        if e - s < min(1.0, total_duration):
+            return (0.0, round(total_duration, 2))
+        return (round(s, 2), round(e, 2))
+
+    eff_max = min(hard_max, total_duration)
+    eff_target_max = min(target_max, eff_max)
+    eff_target_min = min(target_min, eff_target_max)
+
+    s = max(0.0, min(start_sec, total_duration - hard_min))
+    e = min(total_duration, max(s + 0.1, end_sec))
+    dur = e - s
+
+    if dur > eff_max:
+        if s <= anchor_sec <= e:
+            s = max(s, anchor_sec - eff_target_max * 0.5)
+            e = min(total_duration, s + eff_target_max)
+            if e - s < eff_target_max:
+                s = max(0.0, e - eff_target_max)
+        else:
+            e = min(total_duration, s + eff_target_max)
+    elif dur < hard_min:
+        e = min(total_duration, s + eff_target_min)
+        if e - s < hard_min:
+            s = max(0.0, e - hard_min)
+
+    return (round(s, 2), round(e, 2))
 
 
 def _format_hhmmss(total_seconds: int) -> str:
@@ -256,11 +417,13 @@ class StreamerClipFetcher:
         self,
         streamer_name: str = "",
         runner: Any = subprocess.run,
+        now_utc: Optional[datetime] = None,
     ) -> List[StreamerVideoCandidate]:
         cfg = load_streamers_config(self.settings.streamers_path)
         limit = int(cfg.get("playlist_scan_limit", 6))
-        max_age_days = int(cfg.get("max_video_age_days", 21))
-        cutoff = (datetime.now(timezone.utc) - timedelta(days=max_age_days)).strftime("%Y%m%d")
+        preferred_fresh_hours, max_age_hours = resolve_freshness_limits(cfg)
+        now = now_utc or datetime.now(timezone.utc)
+        cutoff = (now - timedelta(hours=max_age_hours)).strftime("%Y%m%d")
         watchlist = list(cfg.get("streamers", []))
 
         if streamer_name.strip():
@@ -276,11 +439,13 @@ class StreamerClipFetcher:
             watchlist = [pair[1] for pair in indexed]
 
         per_streamer: List[List[StreamerVideoCandidate]] = []
+        streamer_order: Dict[str, int] = {}
         seen_urls: set[str] = set()
         seen_creator_vids: set[Tuple[str, str]] = set()
 
-        for entry in watchlist:
+        for s_idx, entry in enumerate(watchlist):
             creator = str(entry.get("name", "Creator"))
+            streamer_order.setdefault(creator, s_idx)
             raw_urls = entry.get("channel_urls")
             if isinstance(raw_urls, list) and raw_urls:
                 channel_urls = [str(u).strip() for u in raw_urls if str(u).strip()]
@@ -304,8 +469,10 @@ class StreamerClipFetcher:
                     "--no-warnings",
                     "--playlist-end",
                     str(limit),
-                    channel_url,
                 ]
+                if "youtube.com" in channel_url.lower() or "youtu.be" in channel_url.lower():
+                    cmd.extend(["--extractor-args", "youtubetab:approximate_date"])
+                cmd.append(channel_url)
                 try:
                     proc = runner(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=35)
                 except Exception:
@@ -332,12 +499,21 @@ class StreamerClipFetcher:
                         continue
                     if vid and (creator, vid) in seen_creator_vids:
                         continue
-                    upload_date = str(item.get("upload_date", "") or "")
-                    if upload_date and len(upload_date) == 8 and upload_date < cutoff:
+
+                    age_hours = extract_upload_age_hours(item, now_utc=now)
+                    if age_hours is not None and age_hours > max_age_hours:
                         continue
+                    upload_date = str(item.get("upload_date", "") or "")
+                    if age_hours is None and upload_date and len(upload_date) == 8 and upload_date < cutoff:
+                        continue
+
                     dur = float(item.get("duration") or 0.0)
                     if 0 < dur < 22.0:
                         continue
+
+                    raw_ts = item.get("release_timestamp") or item.get("timestamp")
+                    pub_ts = float(raw_ts) if raw_ts not in (None, "") else None
+
                     seen_urls.add(url)
                     if vid:
                         seen_creator_vids.add((creator, vid))
@@ -349,32 +525,69 @@ class StreamerClipFetcher:
                             url=url,
                             duration_sec=dur,
                             attribution=attribution,
+                            upload_age_hours=age_hours,
+                            published_timestamp=pub_ts,
                         )
                     )
-                if len(creator_cands) >= 2:
+                fresh_count = sum(
+                    1
+                    for c in creator_cands
+                    if c.upload_age_hours is not None and c.upload_age_hours <= preferred_fresh_hours
+                )
+                if fresh_count >= 2:
                     break
 
             if creator_cands:
+                creator_cands.sort(
+                    key=lambda c: (
+                        freshness_tier(c.upload_age_hours, preferred_fresh_hours),
+                        c.upload_age_hours if c.upload_age_hours is not None else 1e9,
+                    )
+                )
                 per_streamer.append(creator_cands)
 
-        # Round-robin interleave across streamers so one creator never monopolizes runs
-        interleaved: List[StreamerVideoCandidate] = []
-        max_len = max((len(c) for c in per_streamer), default=0)
+        # Rank known-timestamp uploads strictly by freshness tier (<12h first, newest first,
+        # then <48h, then <max_age_hours), followed by round-robin unknown-timestamp items.
+        known_dated: List[StreamerVideoCandidate] = []
+        unknown_groups: List[List[StreamerVideoCandidate]] = []
+        for group in per_streamer:
+            unk: List[StreamerVideoCandidate] = []
+            for cand in group:
+                if cand.upload_age_hours is not None:
+                    known_dated.append(cand)
+                else:
+                    unk.append(cand)
+            if unk:
+                unknown_groups.append(unk)
+
+        known_dated.sort(
+            key=lambda c: (
+                freshness_tier(c.upload_age_hours, preferred_fresh_hours),
+                c.upload_age_hours if c.upload_age_hours is not None else 1e9,
+                streamer_order.get(c.creator, 999),
+            )
+        )
+
+        interleaved_unknown: List[StreamerVideoCandidate] = []
+        max_len = max((len(g) for g in unknown_groups), default=0)
         for idx in range(max_len):
-            for group in per_streamer:
+            for group in unknown_groups:
                 if idx < len(group):
-                    interleaved.append(group[idx])
-        return interleaved
+                    interleaved_unknown.append(group[idx])
+
+        return [*known_dated, *interleaved_unknown]
 
     def inspect_candidate_metadata(
         self,
         candidate: StreamerVideoCandidate,
         runner: Any = subprocess.run,
+        now_utc: Optional[datetime] = None,
     ) -> Dict[str, Any]:
-        """Fetches full video JSON (heatmap, upload_date, live_status, duration) without downloading."""
+        """Fetches full video JSON (heatmap, upload timestamp/date, live_status, duration) without downloading."""
         cfg = load_streamers_config(self.settings.streamers_path)
-        max_age_days = int(cfg.get("max_video_age_days", 21))
-        cutoff = (datetime.now(timezone.utc) - timedelta(days=max_age_days)).strftime("%Y%m%d")
+        _pref_fresh, max_age_hours = resolve_freshness_limits(cfg)
+        now = now_utc or datetime.now(timezone.utc)
+        cutoff = (now - timedelta(hours=max_age_hours)).strftime("%Y%m%d")
 
         cmd = [
             sys.executable,
@@ -398,13 +611,29 @@ class StreamerClipFetcher:
         if data.get("is_live") or live_status in ("is_live", "is_upcoming", "post_live"):
             raise RuntimeError(f"Skipping active/upcoming stream ({live_status}): {candidate.url}")
 
+        age_hours = extract_upload_age_hours(data, now_utc=now)
+        if age_hours is not None:
+            candidate.upload_age_hours = age_hours
+        raw_ts = data.get("release_timestamp") or data.get("timestamp")
+        if raw_ts not in (None, ""):
+            try:
+                candidate.published_timestamp = float(raw_ts)
+            except (TypeError, ValueError):
+                pass
+
+        if age_hours is not None and age_hours > max_age_hours:
+            raise RuntimeError(
+                f"Skipping old VOD ({age_hours:.1f}h > {max_age_hours:.0f}h): {candidate.url}"
+            )
         upload_date = str(data.get("upload_date", "") or "")
-        if upload_date and len(upload_date) == 8 and upload_date < cutoff:
+        if age_hours is None and upload_date and len(upload_date) == 8 and upload_date < cutoff:
             raise RuntimeError(f"Skipping old VOD ({upload_date} < {cutoff}): {candidate.url}")
 
         dur = float(data.get("duration") or 0.0)
         if dur > 0:
             candidate.duration_sec = dur
+        age_str = f"{candidate.upload_age_hours:.1f}h" if candidate.upload_age_hours is not None else "unknown"
+        logger.info("Inspected %s candidate '%s' (age=%s)", candidate.creator, candidate.title, age_str)
         return data
 
     def _ensure_ytdlp_ffmpeg_dir(self) -> Path:
@@ -556,13 +785,13 @@ class StreamerClipFetcher:
         transcript_excerpt = "\n".join(
             f"[{s.start:.1f}-{s.end:.1f}] {s.text}" for s in transcript[:140]
         )
-        max_len = min(28.0, total_duration)
-        min_len = min(15.0, max_len)
+        max_len = min(24.0, total_duration)
+        min_len = min(14.0, max_len)
 
         system_prompt = build_clipper_commentary_prompt(
             include_segment_selection=True,
-            min_len=int(min_len),
-            max_len=int(max_len),
+            min_len=int(round(min_len)),
+            max_len=int(round(max_len)),
         )
         user_prompt = (
             f"Creator: {creator_name}\n"
@@ -572,29 +801,37 @@ class StreamerClipFetcher:
             f"Transcript:\n{transcript_excerpt[:2400]}"
         )
 
-        fallback_intro = f"Bro really didn't see what {creator_name} was about to do."
-        fallback_outro = (
-            f"Chat wasn't ready for {creator_name} to pull that off. Was that pure luck?"
-        )
+        fallback_intro = f"Bro really didn't see what {creator_name} was doing."
+        if len(fallback_intro.split()) > 9:
+            fallback_intro = "Bro really didn't see what was coming next."
+        fallback_outro = "Chat actually lost it. Was that fair or way too far?"
 
+        anchor = hype_peaks[0][0] if hype_peaks else 0.0
         try:
             data = llm.chat_json(system_prompt, user_prompt, temperature=0.5)
-            anchor = hype_peaks[0][0] if hype_peaks else 0.0
-            start_s = max(0.0, float(data.get("start_sec", max(0.0, anchor - 8.0))))
-            end_s = min(total_duration, float(data.get("end_sec", start_s + max_len)))
-            if end_s - start_s < min_len or end_s - start_s > max_len:
-                end_s = min(total_duration, start_s + max_len)
-                if end_s - start_s < min_len and total_duration >= min_len:
-                    start_s = max(0.0, end_s - min_len)
+            raw_start = max(0.0, float(data.get("start_sec", max(0.0, anchor - 8.0))))
+            raw_end = min(total_duration, float(data.get("end_sec", raw_start + max_len)))
+            start_s, end_s = clamp_hype_segment(
+                start_sec=raw_start,
+                end_sec=raw_end,
+                total_duration=total_duration,
+                anchor_sec=anchor,
+                target_min=14.0,
+                target_max=24.0,
+                hard_min=12.0,
+                hard_max=25.0,
+            )
             hook_title = format_top_headline(
                 str(data.get("hook_title", "")),
-                fallback=f"{creator_name} Wild Moment",
-                max_chars=32,
+                fallback=f"Wait Until {creator_name} Reacts",
+                max_chars=30,
+                max_words=6,
             )
             top_headline = format_top_headline(
                 str(data.get("top_headline") or data.get("intro_hook_text") or hook_title),
                 fallback=hook_title,
-                max_chars=32,
+                max_chars=30,
+                max_words=6,
             )
             raw_intro = str(data.get("intro_hook_speech", "")).strip()
             raw_outro = str(
@@ -603,21 +840,60 @@ class StreamerClipFetcher:
             reason = str(data.get("reason", "Audio hype spike + high comedic tension"))
             est_ret = int(data.get("estimated_retention_score", 85))
         except LocalLLMError:
-            anchor = hype_peaks[0][0] if hype_peaks else 0.0
-            start_s = max(0.0, min(max(0.0, total_duration - max_len), anchor - 6.0))
-            end_s = min(total_duration, start_s + max_len)
-            hook_title = format_top_headline(f"{creator_name} Chaos Moment", max_chars=32)
+            raw_start = max(0.0, min(max(0.0, total_duration - max_len), anchor - 7.0))
+            raw_end = min(total_duration, raw_start + max_len)
+            start_s, end_s = clamp_hype_segment(
+                start_sec=raw_start,
+                end_sec=raw_end,
+                total_duration=total_duration,
+                anchor_sec=anchor,
+                target_min=14.0,
+                target_max=24.0,
+                hard_min=12.0,
+                hard_max=25.0,
+            )
+            hook_title = format_top_headline(
+                f"Wait Until {creator_name} Reacts", max_chars=30, max_words=6
+            )
             top_headline = hook_title
             raw_intro = fallback_intro
             raw_outro = fallback_outro
             reason = "Fallback around peak audio RMS spike"
             est_ret = 78
 
+        # Trim leading silence (> 0.35s) at start of selected main clip so reaction hits immediately
+        trim_offset = detect_leading_silence(
+            media_path,
+            start_sec=start_s,
+            duration_sec=max(0.0, end_s - start_s),
+            ffmpeg_bin=self.settings.ffmpeg_bin,
+        )
+        if trim_offset > 0.0:
+            desired_len = end_s - start_s
+            new_start = min(total_duration - min(12.0, desired_len), start_s + trim_offset)
+            if new_start > start_s:
+                start_s = round(new_start, 2)
+                end_s = round(min(total_duration, start_s + desired_len), 2)
+                start_s, end_s = clamp_hype_segment(
+                    start_sec=start_s,
+                    end_sec=end_s,
+                    total_duration=total_duration,
+                    anchor_sec=anchor,
+                    target_min=14.0,
+                    target_max=24.0,
+                    hard_min=12.0,
+                    hard_max=25.0,
+                )
+
         intro_speech = sanitize_clipper_line(
-            raw_intro, min_words=6, max_words=10, fallback=fallback_intro
+            raw_intro, min_words=6, max_words=9, fallback=fallback_intro
         )
         outro_speech = sanitize_clipper_line(
-            raw_outro, min_words=9, max_words=14, fallback=fallback_outro
+            raw_outro,
+            min_words=8,
+            max_words=12,
+            fallback=fallback_outro,
+            require_question=True,
         )
 
         intro_wav, intro_dur, outro_wav, outro_dur = synthesize_sandwich_audio(
@@ -628,12 +904,28 @@ class StreamerClipFetcher:
             outro_speech=outro_speech,
         )
 
-        # Keep main clip duration balanced so snappy Edge TTS still clears transformative_ratio
+        # Keep main clip balanced within 18-32s total rendered Short & >= min_clip_commentary_ratio
         comm_dur = intro_dur + outro_dur
+        intro_seg_est = (intro_dur + 0.2) if intro_dur > 0 else 2.5
+        outro_seg_est = (outro_dur + 0.3) if outro_dur > 0 else 3.5
+
+        min_for_18s = max(12.0, 18.0 - intro_seg_est - outro_seg_est)
+        if total_duration >= min_for_18s and (end_s - start_s) < min_for_18s:
+            target_len = min(24.0, max(14.0, min_for_18s))
+            end_s = min(total_duration, start_s + target_len)
+            if end_s - start_s < min_for_18s:
+                start_s = max(0.0, end_s - min_for_18s)
+            start_s = round(start_s, 2)
+            end_s = round(end_s, 2)
+
+        max_for_32s = 32.0 - intro_seg_est - outro_seg_est
+        if max_for_32s >= 12.0 and (end_s - start_s) > max_for_32s:
+            end_s = round(min(total_duration, start_s + max_for_32s), 2)
+
         if comm_dur > 0 and self.settings.min_clip_commentary_ratio > 0:
             max_allowed_main = (comm_dur / self.settings.min_clip_commentary_ratio) - comm_dur - 0.6
-            if max_allowed_main >= 12.0 and (end_s - start_s) > max_allowed_main:
-                end_s = min(total_duration, start_s + max_allowed_main)
+            if max_allowed_main >= min_for_18s and (end_s - start_s) > max_allowed_main:
+                end_s = round(min(total_duration, start_s + max_allowed_main), 2)
 
         candidate = ClipCandidate(
             start_sec=round(start_s, 2),
