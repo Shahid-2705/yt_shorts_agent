@@ -1,0 +1,66 @@
+{
+  "commercial_safe_mode": true,
+  "llm": {
+    "base_url": "http://localhost:11434/v1",
+    "api_key": "local-no-key-required",
+    "model": "qwen2.5:7b-instruct",
+    "temperature": 0.4,
+    "timeout_sec": 120
+  },
+  "whisper": {
+    "model": "medium",
+    "device": "cuda",
+    "compute_type": "int8_float16"
+  },
+  "video": {
+    "codec": "auto",
+    "clip_layout": "zoom_fill",
+    "ffmpeg_bin": "",
+    "ffprobe_bin": ""
+  },
+  "tts": {
+    "backend": "edge",
+    "edge_voice": "en-US-AndrewMultilingualNeural",
+    "edge_rate": "+8%",
+    "piper_bin": "piper",
+    "piper_model_path": "./models/en_US-lessac-medium.onnx"
+  },
+  "image_backend": {
+    "model_id": "segmind/SSD-1B",
+    "steps": 25,
+    "guidance_scale": 7.5,
+    "width": 576,
+    "height": 1024
+  },
+  "paths": {
+    "own_input_dir": "./inbox/own",
+    "clip_input_dir": "./inbox/clips",
+    "streamers_input_dir": "./inbox/streamers",
+    "output_dir": "./rendered_shorts",
+    "quarantine_dir": "./quarantine",
+    "db_path": "./data/agent_state.db",
+    "character_bible_path": "./character_bible.json",
+    "comedy_bible_path": "./comedy_bible.json",
+    "profiles_path": "./profiles.json",
+    "streamers_path": "./streamers.json",
+    "bgm_dir": "./assets/bgm"
+  },
+  "compliance": {
+    "max_short_duration_sec": 58.0,
+    "min_clip_commentary_ratio": 0.18,
+    "max_title_similarity": 0.72,
+    "min_compliance_score": 75,
+    "default_contains_synthetic_media": false
+  },
+  "youtube": {
+    "client_secrets": "./secrets/client_secrets.json",
+    "token_path": "./secrets/token.json",
+    "category_id": "28",
+    "default_language": "en",
+    "schedule_timezone_offset": "+05:30",
+    "schedule_slots_local": ["11:00", "17:30", "21:00"],
+    "max_daily_api_uploads": 6,
+    "trend_cache_ttl_hours": 24,
+    "max_daily_trend_searches": 10
+  }
+}

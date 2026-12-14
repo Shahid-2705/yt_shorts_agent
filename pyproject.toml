@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "yt-shorts-agent"
+version = "1.0.0"
+description = "Local Agentic AI pipeline for YouTube Shorts generation, transformative clipping, compliance gating, and scheduled publishing."
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [
+  { name = "Mohamed Shahid H" },
+]
+license = { text = "PolyForm-Noncommercial-1.0.0" }
+dependencies = [
+  "requests>=2.32.0",
+  "python-dotenv>=1.0.1",
+  "yt-dlp>=2025.1.0",
+  "faster-whisper>=1.1.0",
+  "av>=11,<17",
+  "imageio-ffmpeg>=0.5.1",
+  "google-api-python-client>=2.150.0",
+  "google-auth>=2.35.0",
+  "google-auth-oauthlib>=1.2.1",
+  "google-auth-httplib2>=0.2.0",
+  "edge-tts>=7.0.0",
+  "pyttsx3>=2.90",
+  "diffusers>=0.31.0",
+  "transformers>=4.46.0",
+  "accelerate>=1.0.0",
+  "safetensors>=0.4.5",
+  "Pillow>=10.4.0",
+  "fastapi>=0.115.0",
+  "uvicorn>=0.32.0",
+  "httpx>=0.27.0",
+  "pytest>=8.3.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["yt_agent*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

@@ -539,7 +539,11 @@ def create_app(
                     "cuda_available": cuda_available,
                     "gpu_name": gpu_name,
                 },
-                "diffusers": {"ok": diffusers_ok, "model": cfg.sdxl_model_id},
+                "diffusers": {
+                    "ok": diffusers_ok,
+                    "model": cfg.sdxl_model_id,
+                    "commercial_safe_mode": cfg.commercial_safe_mode,
+                },
                 "yt_dlp": {"ok": ytdlp_ok},
                 "oauth": {
                     "client_secrets": cfg.youtube_client_secrets.exists(),

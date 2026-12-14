@@ -26,12 +26,15 @@ A 100% local Python agentic pipeline that ingests your own recordings and long-f
 - **Piper TTS (recommended local voiceover):** Download `piper` + a `.onnx` voice model (e.g., `en_US-lessac-medium.onnx`) into `./models/`, or set `TTS_BACKEND=pyttsx3` in `.env`.
 
 ### 2. Install Python Dependencies
+> See [SETUP_GUIDE.md](SETUP_GUIDE.md) for the complete Windows 11 walkthrough, OAuth setup, and commercial-safe model configuration (`COMMERCIAL_SAFE_MODE`).
+
 ```bash
 python -m venv .venv
 # Windows: .venv\Scripts\activate
 # Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
+# Optional JSON config: cp config.example.json config.json
 ```
 
 ### 3. Configure YouTube Data API v3 OAuth 2.0
@@ -65,3 +68,14 @@ cp .env.example .env
 ```bash
 pytest -v
 ```
+
+## Licensing
+
+`yt_shorts_agent` is available under a **Dual-License** model (`Copyright 2026 Mohamed Shahid H`, effective for releases going forward):
+
+- **Community / Non-Commercial Edition (Free):** Licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE) (`PolyForm-Noncommercial-1.0.0`). Free to use, study, and modify for personal projects, hobby channels without monetization/commercial intent, and non-commercial research or education.
+  - Note: For non-commercial local image-generation testing only, you may opt into `COMMERCIAL_SAFE_MODE=false` with `stabilityai/sdxl-turbo`.
+- **Commercial Edition (Paid):** Required for monetized YouTube channels, commercial creators, businesses, or commercial distribution workflows. Includes commercial-safe model defaults (`COMMERCIAL_SAFE_MODE=true` using Apache-2.0 `segmind/SSD-1B`) and commercial EULA rights as outlined in [LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md).
+  - Purchase / Inquiry: [Commercial License / Marketplace Listing](#) *(placeholder link — update once live)*
+
+Third-party libraries, tools, and model weights are governed by their respective upstream licenses listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). No model weights or GPL FFmpeg binaries are bundled in this repository.

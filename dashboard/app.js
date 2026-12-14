@@ -41,11 +41,15 @@ async function loadStatus() {
     }
 
     const svc = data.services || {};
+    const imgModelLabel =
+      svc.diffusers && svc.diffusers.model
+        ? String(svc.diffusers.model).split("/").pop()
+        : "Diffusers";
     const pills = [
       { label: "Ollama", ok: Boolean(svc.ollama && svc.ollama.ok) },
       { label: "Whisper", ok: Boolean(svc.whisper && svc.whisper.ok) },
       { label: "Piper TTS", ok: Boolean(svc.piper && svc.piper.ok) },
-      { label: "SDXL-Turbo", ok: Boolean(svc.diffusers && svc.diffusers.ok) },
+      { label: imgModelLabel, ok: Boolean(svc.diffusers && svc.diffusers.ok) },
       { label: "FFmpeg", ok: Boolean(svc.ffmpeg && svc.ffmpeg.ok) },
       { label: "yt-dlp", ok: Boolean(svc.yt_dlp && svc.yt_dlp.ok) },
     ];

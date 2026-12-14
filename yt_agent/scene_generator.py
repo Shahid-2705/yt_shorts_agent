@@ -1,4 +1,4 @@
-"""Local SDXL-Turbo scene image generator with strict 8 GB VRAM lifecycle management."""
+"""Local diffusers scene image generator with commercial-safe guardrails and 8 GB VRAM lifecycle."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List
 
-from .config import Settings
+from .config import Settings, is_non_commercial_image_model
 from .state import KidsEpisodePlan
 
 
@@ -25,14 +25,37 @@ def _release_torch_vram() -> None:
 
 
 class SceneImageGenerator:
-    """Generates vertical 576x1024 storybook keyframes using stabilityai/sdxl-turbo."""
+    """Generates vertical 576x1024 keyframes using a configurable diffusers model (e.g. segmind/SSD-1B)."""
 
     def __init__(self, settings: Settings) -> None:
+        self.commercial_safe_mode = settings.commercial_safe_mode
         self.model_id = settings.sdxl_model_id
         self.steps = settings.sdxl_steps
+        self.guidance_scale = settings.sdxl_guidance_scale
         self.width = settings.sdxl_width
         self.height = settings.sdxl_height
         self.bible_path = settings.character_bible_path
+
+    def validate_model_license(self) -> None:
+        """Blocks non-commercial weights when COMMERCIAL_SAFE_MODE=true and prints notices."""
+        if is_non_commercial_image_model(self.model_id):
+            if self.commercial_safe_mode:
+                raise ValueError(
+                    f"Blocked non-commercial image model '{self.model_id}' because "
+                    "COMMERCIAL_SAFE_MODE=true. Configure a commercially permissive model "
+                    "(e.g. IMAGE_MODEL_ID=segmind/SSD-1B or "
+                    "stabilityai/stable-diffusion-xl-base-1.0), or set "
+                    "COMMERCIAL_SAFE_MODE=false for non-commercial local testing only."
+                )
+            print(
+                f"[NOTICE] Non-commercial image model '{self.model_id}' active "
+                "(COMMERCIAL_SAFE_MODE=false) — for personal/non-commercial local testing only."
+            )
+        elif not self.commercial_safe_mode:
+            print(
+                f"[NOTICE] COMMERCIAL_SAFE_MODE=false with model '{self.model_id}' "
+                "— verify upstream model license before commercial use."
+            )
 
     def generate_scenes(
         self,
@@ -42,6 +65,7 @@ class SceneImageGenerator:
         negative_prompt_override: str = "",
     ) -> Dict[str, Any]:
         """Generates PNG frames for every scene in plan, then immediately frees VRAM."""
+        self.validate_model_license()
         import torch
         from diffusers import AutoPipelineForText2Image
 
@@ -100,7 +124,7 @@ class SceneImageGenerator:
                     prompt=scene.visual_prompt,
                     negative_prompt=negative_prompt,
                     num_inference_steps=self.steps,
-                    guidance_scale=0.0,
+                    guidance_scale=self.guidance_scale,
                     width=self.width,
                     height=self.height,
                     generator=gen,

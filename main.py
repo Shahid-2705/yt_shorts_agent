@@ -9,7 +9,7 @@ from pathlib import Path
 
 from yt_agent.analytics_store import AnalyticsStore
 from yt_agent.analytics_sync import YouTubeAnalyticsSync
-from yt_agent.config import Settings
+from yt_agent.config import Settings, is_non_commercial_image_model
 from yt_agent.llm_client import LocalLLMClient
 from yt_agent.pipeline import YouTubeShortsAgent
 from yt_agent.tts_engine import resolve_piper_bin
@@ -111,10 +111,24 @@ def cmd_doctor(settings: Settings) -> int:
         diffusers_ok = True
     except ImportError:
         diffusers_ok = False
+    mode_label = "commercial-safe" if settings.commercial_safe_mode else "non-commercial testing"
     print(
         f"[{'OK' if diffusers_ok else 'MISSING'}] diffusers + accelerate "
-        f"(model={settings.sdxl_model_id}, {settings.sdxl_width}x{settings.sdxl_height})"
+        f"(model={settings.sdxl_model_id}, steps={settings.sdxl_steps}, "
+        f"cfg={settings.sdxl_guidance_scale}, {settings.sdxl_width}x{settings.sdxl_height}, "
+        f"mode={mode_label})"
     )
+    if settings.commercial_safe_mode and is_non_commercial_image_model(settings.sdxl_model_id):
+        print(
+            f"[WARN] '{settings.sdxl_model_id}' is licensed for non-commercial research only and is "
+            "blocked while COMMERCIAL_SAFE_MODE=true. Switch to 'segmind/SSD-1B' (Apache-2.0) or "
+            "set COMMERCIAL_SAFE_MODE=false for local non-commercial testing only."
+        )
+    elif not settings.commercial_safe_mode:
+        print(
+            f"[NOTICE] COMMERCIAL_SAFE_MODE=false ({settings.sdxl_model_id}): "
+            "restricted to personal/non-commercial local testing only."
+        )
 
     try:
         import yt_dlp  # noqa: F401

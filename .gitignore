@@ -1,23 +1,54 @@
 # Python
 __pycache__/
 *.py[cod]
+*.pyo
+*.pyd
 .venv/
+venv/
+env/
 .pytest_cache/
+build/
+dist/
+outputs/
+*.egg-info/
 
-# Local binaries & models
+# Local binaries & cached model weights
 tools/
 models/
+*.onnx
+*.onnx.json
+*.safetensors
+*.gguf
+*.ckpt
+*.pt
+*.pth
+*.bin
+.cache/
+hf_cache/
+huggingface/
 
 # Runtime data, inputs, outputs & secrets
 .env
 .env.*
 !.env.example
+config.json
+!config.example.json
+autopilot_config.json
 data/
 inbox/
 rendered_shorts/
 quarantine/
 secrets/
+client_secret*.json
 client_secrets*.json
 token*.json
+oauth*.json
+credentials*.json
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.log
 *.pem
 *.key

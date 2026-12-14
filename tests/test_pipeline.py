@@ -22,6 +22,7 @@ from yt_agent.compliance_gate import MonetizationComplianceGate
 from yt_agent.config import Settings
 from yt_agent.llm_client import LocalLLMClient
 from yt_agent.pipeline import YouTubeShortsAgent
+from yt_agent.scene_generator import SceneImageGenerator
 from yt_agent.seo_packager import (
     SEOPackager,
     compute_next_publish_slot_utc,
@@ -1551,6 +1552,155 @@ def test_debate_outro_open_loop_headline_and_streamer_seo_title(tmp_path: Path):
     assert seo.title.startswith("IShowSpeed ")
     assert seo.title.endswith(" #Shorts")
     assert len(seo.title) <= 55
+
+
+def test_commercial_safe_mode_image_config_and_guardrails(monkeypatch, tmp_path: Path, capsys):
+    for var in (
+        "COMMERCIAL_SAFE_MODE",
+        "IMAGE_MODEL_ID",
+        "SDXL_MODEL_ID",
+        "IMAGE_STEPS",
+        "SDXL_STEPS",
+        "IMAGE_GUIDANCE_SCALE",
+        "SDXL_GUIDANCE_SCALE",
+        "IMAGE_WIDTH",
+        "SDXL_WIDTH",
+        "IMAGE_HEIGHT",
+        "SDXL_HEIGHT",
+        "CONFIG_PATH",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    empty_env = tmp_path / "empty.env"
+    empty_env.write_text("", encoding="utf-8")
+
+    # 1. Commercial-safe default uses Apache-2.0 segmind/SSD-1B with CFG 7.5 and 25 steps
+    cfg_default = Settings.from_env(
+        env_file=empty_env,
+        config_file=Path("config.example.json"),
+    )
+    assert cfg_default.commercial_safe_mode is True
+    assert cfg_default.sdxl_model_id == "segmind/SSD-1B"
+    assert cfg_default.sdxl_steps == 25
+    assert cfg_default.sdxl_guidance_scale == pytest.approx(7.5)
+    assert cfg_default.sdxl_width == 576
+    assert cfg_default.sdxl_height == 1024
+
+    # 2. Explicit non-commercial model is blocked when COMMERCIAL_SAFE_MODE=true
+    blocked_settings = Settings(
+        commercial_safe_mode=True,
+        sdxl_model_id="stabilityai/sdxl-turbo",
+        sdxl_steps=4,
+        sdxl_guidance_scale=0.0,
+    )
+    with pytest.raises(ValueError, match="COMMERCIAL_SAFE_MODE=true"):
+        SceneImageGenerator(blocked_settings).validate_model_license()
+
+    # 3. COMMERCIAL_SAFE_MODE=false selects sdxl-turbo (4 steps, cfg=0.0) and emits notice
+    monkeypatch.setenv("COMMERCIAL_SAFE_MODE", "false")
+    nc_settings = Settings.from_env(
+        env_file=empty_env,
+        config_file=tmp_path / "missing_config.json",
+    )
+    assert nc_settings.commercial_safe_mode is False
+    assert nc_settings.sdxl_model_id == "stabilityai/sdxl-turbo"
+    assert nc_settings.sdxl_steps == 4
+    assert nc_settings.sdxl_guidance_scale == pytest.approx(0.0)
+
+    SceneImageGenerator(nc_settings).validate_model_license()
+    captured = capsys.readouterr()
+    assert "non-commercial" in captured.out.lower()
+
+
+def test_build_commercial_bundle_excludes_secrets_and_aborts_on_leak(tmp_path: Path):
+    import zipfile
+    from scripts import build_commercial_bundle as packager
+
+    repo = tmp_path / "repo"
+    (repo / "yt_agent").mkdir(parents=True)
+    (repo / "yt_agent" / "__init__.py").write_text('__version__ = "1.0.0"\n', encoding="utf-8")
+    (repo / "main.py").write_text("print('ok')\n", encoding="utf-8")
+    (repo / "requirements.txt").write_text("requests>=2.32.0\n", encoding="utf-8")
+    (repo / "pyproject.toml").write_text('[project]\nname = "yt-shorts-agent"\n', encoding="utf-8")
+    (repo / ".env.example").write_text("LLM_API_KEY=local-no-key-required\n", encoding="utf-8")
+    (repo / "config.example.json").write_text('{"commercial_safe_mode": true}\n', encoding="utf-8")
+    (repo / "THIRD_PARTY_NOTICES.md").write_text("# Third-Party Notices\n", encoding="utf-8")
+    (repo / "SETUP_GUIDE.md").write_text("# Setup Guide\n", encoding="utf-8")
+    (repo / "LICENSE").write_text("# PolyForm Noncommercial License 1.0.0\n", encoding="utf-8")
+    (repo / "LICENSE-COMMERCIAL.md").write_text(
+        "# Commercial License Agreement\nSingle-creator commercial terms.\n",
+        encoding="utf-8",
+    )
+
+    # Plant forbidden secrets, DBs, caches, and model weights that MUST be excluded
+    (repo / ".git").mkdir()
+    (repo / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (repo / "secrets").mkdir()
+    (repo / "secrets" / "token_streamers.json").write_text(
+        json.dumps({"refresh" + "_token": "unit_test_placeholder_value"}) + "\n",
+        encoding="utf-8",
+    )
+    (repo / ".env").write_text("SECRET=1\n", encoding="utf-8")
+    (repo / "client_secret_123.json").write_text(
+        json.dumps({"installed": {"client" + "_id": "abc"}}) + "\n",
+        encoding="utf-8",
+    )
+    (repo / "token_kids.json").write_text('{"token": "xyz"}\n', encoding="utf-8")
+    (repo / "data").mkdir()
+    (repo / "data" / "agent_state.db").write_bytes(b"sqlite")
+    (repo / "local.sqlite3").write_bytes(b"sqlite")
+    (repo / "models").mkdir()
+    (repo / "models" / "voice.onnx").write_bytes(b"weights")
+    (repo / "cached.safetensors").write_bytes(b"weights")
+    (repo / "__pycache__").mkdir()
+    (repo / "__pycache__" / "main.cpython-313.pyc").write_bytes(b"pyc")
+    (repo / ".venv").mkdir()
+    (repo / ".venv" / "pyvenv.cfg").write_text("home = C:\\Python\n", encoding="utf-8")
+    (repo / "outputs").mkdir()
+    (repo / "outputs" / "demo.mp4").write_bytes(b"mp4")
+
+    out_zip = tmp_path / "dist" / "bundle.zip"
+    rc = packager.main(["--root", str(repo), "--output", str(out_zip)])
+    assert rc == 0
+    assert out_zip.exists()
+
+    with zipfile.ZipFile(out_zip, "r") as zf:
+        names = set(zf.namelist())
+        assert "LICENSE.md" in names
+        assert "LICENSE" not in names
+        assert "LICENSE-COMMERCIAL.md" not in names
+        assert "Commercial License Agreement" in zf.read("LICENSE.md").decode("utf-8")
+        assert "THIRD_PARTY_NOTICES.md" in names
+        assert "SETUP_GUIDE.md" in names
+        assert ".env.example" in names
+        assert "config.example.json" in names
+        for forbidden in (
+            ".git/HEAD",
+            "secrets/token_streamers.json",
+            ".env",
+            "client_secret_123.json",
+            "token_kids.json",
+            "data/agent_state.db",
+            "local.sqlite3",
+            "models/voice.onnx",
+            "cached.safetensors",
+            "__pycache__/main.cpython-313.pyc",
+            ".venv/pyvenv.cfg",
+            "outputs/demo.mp4",
+        ):
+            assert forbidden not in names
+
+    # Inject a leaked secret into a copy and verify the safety gate aborts
+    leaked_zip = tmp_path / "leaked.zip"
+    fake_secret = "GOCSPX-" + "UnitTestFakeSecretValue1234"
+    with zipfile.ZipFile(out_zip, "r") as zin, zipfile.ZipFile(leaked_zip, "w") as zout:
+        for item in zin.infolist():
+            zout.writestr(item, zin.read(item.filename))
+        zout.writestr("yt_agent/leaked_cfg.txt", f"oauth={fake_secret}\n")
+
+    with pytest.raises(ValueError, match="safety check failed"):
+        packager.verify_commercial_archive(leaked_zip)
+
 
 
 
