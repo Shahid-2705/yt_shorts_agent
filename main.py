@@ -29,6 +29,21 @@ def cmd_doctor(settings: Settings) -> int:
         ff_path = "not found"
         ffmpeg_ok = False
     fp_path = resolve_ffprobe_bin(settings.ffprobe_bin)
+    from yt_agent.hardware import build_optimization_plan, detect_hardware
+
+    hw_snap = detect_hardware(
+        override=getattr(settings, "hardware_profile", "auto"),  # type: ignore[arg-type]
+        ffmpeg_bin=ff_path if ffmpeg_ok else "",
+    )
+    hw_plan = build_optimization_plan(hw_snap)
+    print(
+        f"[OK] Hardware Tier: {hw_snap.active_tier.upper()} "
+        f"(detected={hw_snap.detected_tier}, override={hw_snap.override}, "
+        f"gpu={hw_snap.gpu_name}, threads={hw_snap.optimal_threads}/{hw_snap.cpu_threads}, "
+        f"ram={hw_snap.ram_used_gb}/{hw_snap.ram_total_gb} GB)"
+    )
+    print(f"[INFO] Optimization Plan: {hw_plan.notes}")
+    print(f"[INFO] FFmpeg Encoders: {', '.join(hw_snap.available_encoders)}")
     print(f"[{'OK' if ffmpeg_ok else 'MISSING'}] FFmpeg ({ff_path})")
     print(
         f"[{'OK' if fp_path else 'FALLBACK'}] FFprobe "

@@ -439,7 +439,7 @@ def _escape_ffmpeg_filter_path(path: Path) -> str:
     return raw.replace(":", r"\:").replace("'", r"\'")
 
 
-def _codec_args(codec: str) -> List[str]:
+def _codec_args(codec: str, x264_preset: str = "medium", x264_crf: str = "18") -> List[str]:
     if codec == "h264_nvenc":
         return [
             "-c:v",
@@ -455,8 +455,40 @@ def _codec_args(codec: str) -> List[str]:
             "-maxrate",
             "12M",
         ]
+    if codec == "h264_qsv":
+        return [
+            "-c:v",
+            "h264_qsv",
+            "-preset",
+            "medium",
+            "-global_quality",
+            "20",
+            "-b:v",
+            "8M",
+            "-maxrate",
+            "12M",
+        ]
+    if codec == "h264_amf":
+        return [
+            "-c:v",
+            "h264_amf",
+            "-quality",
+            "balanced",
+            "-rc",
+            "cqp",
+            "-qp_i",
+            "19",
+            "-qp_p",
+            "20",
+            "-b:v",
+            "8M",
+        ]
+    if codec == "h264_videotoolbox":
+        return ["-c:v", "h264_videotoolbox", "-q:v", "65", "-b:v", "8M"]
+    if codec == "h264_mf":
+        return ["-c:v", "h264_mf", "-rate_control", "quality", "-quality", "80", "-b:v", "8M"]
     if codec == "libx264":
-        return ["-c:v", "libx264", "-preset", "medium", "-crf", "18"]
+        return ["-c:v", "libx264", "-preset", x264_preset, "-crf", x264_crf]
     raise ValueError(f"Unsupported video codec: {codec}")
 
 
@@ -552,10 +584,12 @@ class ShortsVideoEditor:
         ffmpeg_bin: str = "",
         ffprobe_bin: str = "",
         clip_layout: str = "zoom_fill",
+        hardware_profile: str = "auto",
     ) -> None:
         self.video_codec = video_codec.lower()
         self.ffmpeg_bin = ffmpeg_bin
         self.ffprobe_bin = ffprobe_bin
+        self.hardware_profile = (hardware_profile or "auto").strip().lower()
         layout_norm = (clip_layout or "zoom_fill").strip().lower()
         self.clip_layout = layout_norm if layout_norm in VALID_CLIP_LAYOUTS else "zoom_fill"
 
@@ -570,6 +604,15 @@ class ShortsVideoEditor:
             return b"h264_nvenc" in proc.stdout
         except Exception:
             return False
+
+    def _resolve_codec_plan(self, ff: str) -> Tuple[List[str], str, str]:
+        from .hardware import build_optimization_plan, detect_hardware
+
+        snap = detect_hardware(override=self.hardware_profile, ffmpeg_bin=ff)  # type: ignore[arg-type]
+        plan = build_optimization_plan(snap)
+        if self.video_codec == "auto":
+            return list(plan.ffmpeg_codec_plan), plan.ffmpeg_x264_preset, plan.ffmpeg_x264_crf
+        return [self.video_codec], plan.ffmpeg_x264_preset, plan.ffmpeg_x264_crf
 
     def render_short(
         self,
@@ -646,10 +689,7 @@ class ShortsVideoEditor:
             if has_src_audio:
                 map_args.extend(["-map", "0:a"])
 
-        if self.video_codec == "auto":
-            codec_plan = ["h264_nvenc", "libx264"] if self._supports_nvenc(ff) else ["libx264"]
-        else:
-            codec_plan = [self.video_codec]
+        codec_plan, x264_preset, x264_crf = self._resolve_codec_plan(ff)
 
         last_err = ""
         for codec in codec_plan:
@@ -658,7 +698,7 @@ class ShortsVideoEditor:
                 "-filter_complex",
                 full_filter,
                 *map_args,
-                *_codec_args(codec),
+                *_codec_args(codec, x264_preset=x264_preset, x264_crf=x264_crf),
                 "-r",
                 str(target_fps),
                 "-c:a",
@@ -862,10 +902,7 @@ class ShortsVideoEditor:
                 "[va][aa][vb][ab][vc][ac]concat=n=3:v=1:a=1[vout][aout]"
             )
 
-            if self.video_codec == "auto":
-                codec_plan = ["h264_nvenc", "libx264"] if self._supports_nvenc(ff) else ["libx264"]
-            else:
-                codec_plan = [self.video_codec]
+            codec_plan, x264_preset, x264_crf = self._resolve_codec_plan(ff)
 
             last_err = ""
             for codec in codec_plan:
@@ -877,7 +914,7 @@ class ShortsVideoEditor:
                     "[vout]",
                     "-map",
                     "[aout]",
-                    *_codec_args(codec),
+                    *_codec_args(codec, x264_preset=x264_preset, x264_crf=x264_crf),
                     "-r",
                     str(target_fps),
                     "-c:a",

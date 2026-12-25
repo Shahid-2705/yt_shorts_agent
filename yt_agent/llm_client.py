@@ -1,4 +1,4 @@
-"""OpenAI-compatible client for local Ollama or llama.cpp servers."""
+"""OpenAI-compatible client for local Ollama or llama.cpp servers with 3-tier hardware tuning."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from typing import Any, Dict, Optional
 import requests
 
 from .config import Settings
+from .hardware import build_optimization_plan, detect_hardware
 
 
 class LocalLLMError(RuntimeError):
@@ -23,7 +24,17 @@ class LocalLLMClient:
         self.api_key = settings.llm_api_key
         self.model = settings.llm_model
         self.temperature = settings.llm_temperature
-        self.timeout_sec = settings.llm_timeout_sec
+        self.hardware_profile = getattr(settings, "hardware_profile", "auto")
+
+        # Adjust timeout automatically for CPU-only / iGPU systems unless explicitly raised
+        snap = detect_hardware(override=self.hardware_profile)  # type: ignore[arg-type]
+        plan = build_optimization_plan(snap)
+        self.timeout_sec = max(settings.llm_timeout_sec, plan.llm_timeout_sec)
+        self._runtime_options = {
+            "num_ctx": plan.llm_num_ctx,
+            "num_thread": plan.llm_num_thread,
+            "num_gpu": plan.llm_num_gpu,
+        }
 
     def health_check(self) -> bool:
         try:
@@ -37,7 +48,7 @@ class LocalLLMClient:
             return False
 
     def unload_model(self) -> bool:
-        """Evicts the active Ollama model from VRAM using keep_alive=0."""
+        """Evicts the active Ollama model from VRAM/RAM using keep_alive=0."""
         root = self.base_url[:-3] if self.base_url.endswith("/v1") else self.base_url
         try:
             resp = requests.post(
@@ -78,15 +89,18 @@ class LocalLLMClient:
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
+            "options": self._runtime_options,
         }
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
 
         try:
             resp = self._post_chat(payload)
-            # Older llama-server builds reject response_format with 400/422; retry without it.
-            if json_mode and resp.status_code in (400, 422):
-                payload.pop("response_format", None)
+            # Older llama-server or strict OpenAI endpoints may reject response_format or options.
+            if resp.status_code in (400, 422):
+                payload.pop("options", None)
+                if json_mode:
+                    payload.pop("response_format", None)
                 resp = self._post_chat(payload)
             resp.raise_for_status()
             data = resp.json()

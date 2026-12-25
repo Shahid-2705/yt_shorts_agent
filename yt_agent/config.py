@@ -86,6 +86,9 @@ def _env_first(*names: str) -> Optional[str]:
 
 @dataclass
 class Settings:
+    # Hardware optimization profile: auto | cpu | igpu | dgpu
+    hardware_profile: str = "auto"
+
     # Local LLM (Ollama / llama.cpp OpenAI-compatible server)
     llm_base_url: str = "http://localhost:11434/v1"
     llm_api_key: str = "local-no-key-required"
@@ -99,7 +102,7 @@ class Settings:
     whisper_compute_type: str = "int8_float16"
 
     # Video encoder, layout & binary overrides
-    video_codec: str = "auto"  # auto | libx264 | h264_nvenc
+    video_codec: str = "auto"  # auto | libx264 | h264_nvenc | h264_qsv | h264_amf | h264_mf | h264_videotoolbox
     clip_layout: str = "zoom_fill"  # zoom_fill | blur_fit | split_cam
     ffmpeg_bin: str = ""
     ffprobe_bin: str = ""
@@ -171,10 +174,13 @@ class Settings:
         profile: str = "default",
         config_file: str | Path | None = None,
     ) -> "Settings":
-        if env_file:
-            load_dotenv(env_file)
-        else:
-            load_dotenv()
+        try:
+            if env_file:
+                load_dotenv(env_file)
+            else:
+                load_dotenv()
+        except PermissionError:
+            pass
 
         cfg_candidate = (
             Path(config_file)
@@ -235,7 +241,20 @@ class Settings:
         else:
             slots = ["11:00", "17:30", "21:00"]
 
+        from .hardware import VALID_HARDWARE_OVERRIDES, load_saved_hardware_override
+
+        db_path_resolved = Path(
+            os.getenv("DB_PATH", str(_cfg_get(cfg, "paths", "db_path", "./data/agent_state.db")))
+        )
+        raw_hw = (
+            os.getenv("HARDWARE_PROFILE")
+            or str(_cfg_get(cfg, "hardware", "profile", "") or "")
+        ).strip().lower()
+        if raw_hw not in VALID_HARDWARE_OVERRIDES:
+            raw_hw = load_saved_hardware_override(db_path_resolved.parent / "hardware_profile.json")
+
         settings = cls(
+            hardware_profile=raw_hw,
             llm_base_url=os.getenv(
                 "LLM_BASE_URL", str(_cfg_get(cfg, "llm", "base_url", cls.llm_base_url))
             ),

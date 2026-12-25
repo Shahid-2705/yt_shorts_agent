@@ -25,6 +25,12 @@ from pydantic import BaseModel, Field
 from .analytics_store import AnalyticsStore
 from .analytics_sync import YouTubeAnalyticsSync
 from .config import Settings
+from .hardware import (
+    HardwareOverride,
+    build_optimization_plan,
+    detect_hardware,
+    save_hardware_override,
+)
 from .llm_client import LocalLLMClient
 from .tts_engine import resolve_piper_bin
 from .video_editor import resolve_ffmpeg_bin, resolve_ffprobe_bin
@@ -97,7 +103,11 @@ class RunRequest(BaseModel):
     streamer: str = ""
     genre: Literal["auto", "story", "fun_fact"] = "auto"
     count: int = Field(default=3, ge=1, le=10)
-    dry_run: bool = True
+    dry_run: bool = False
+
+
+class HardwareProfileRequest(BaseModel):
+    profile: HardwareOverride = "auto"
 
 
 class AutopilotConfig(BaseModel):
@@ -147,7 +157,7 @@ def build_commands_for_action(
     streamer: str = "",
     genre: str = "auto",
     count: int = 3,
-    dry_run: bool = True,
+    dry_run: bool = False,
     profiles_list: Optional[List[str]] = None,
     sync_analytics_first: bool = True,
     env_file: Optional[str] = None,
@@ -215,8 +225,9 @@ def build_commands_for_action(
 class SingleGPUJobQueue:
     """Single-worker FIFO queue guaranteeing only one GPU subprocess runs at a time."""
 
-    def __init__(self, work_dir: Path) -> None:
+    def __init__(self, work_dir: Path, settings: Optional[Settings] = None) -> None:
         self.work_dir = work_dir
+        self.settings = settings
         self._queue: queue.Queue[Optional[str]] = queue.Queue()
         self._gpu_lock = threading.Lock()
         self._tasks_lock = threading.Lock()
@@ -304,6 +315,8 @@ class SingleGPUJobQueue:
                 env = os.environ.copy()
                 env["PYTHONUNBUFFERED"] = "1"
                 env["PYTHONIOENCODING"] = "utf-8"
+                if self.settings is not None:
+                    env["HARDWARE_PROFILE"] = getattr(self.settings, "hardware_profile", "auto")
 
                 final_rc = 0
                 for idx, cmd in enumerate(rec.commands, start=1):
@@ -454,7 +467,8 @@ def create_app(
     root_dir = (work_dir or Path.cwd()).resolve()
     dashboard_dir = root_dir / "dashboard"
     store = AnalyticsStore(cfg.db_path)
-    job_queue = SingleGPUJobQueue(work_dir=root_dir)
+    job_queue = SingleGPUJobQueue(work_dir=root_dir, settings=cfg)
+    hw_profile_file = cfg.db_path.parent / "hardware_profile.json"
     autopilot = AutopilotScheduler(
         config_path=cfg.db_path.parent / "autopilot_config.json",
         settings=cfg,
@@ -504,10 +518,21 @@ def create_app(
         piper_exe = resolve_piper_bin(cfg.piper_bin)
         piper_model_exists = Path(cfg.piper_model_path).exists()
 
-        gpu_vram = _query_nvidia_smi()
+        hw_snap = detect_hardware(
+            override=getattr(cfg, "hardware_profile", "auto"),  # type: ignore[arg-type]
+            ffmpeg_bin=ff_path if ffmpeg_ok else "",
+        )
+        hw_plan = build_optimization_plan(hw_snap)
+        gpu_vram = {
+            "available": hw_snap.vram_available,
+            "name": hw_snap.gpu_name,
+            "used_mib": hw_snap.vram_used_mib,
+            "total_mib": hw_snap.vram_total_mib,
+            "percent": hw_snap.vram_percent,
+        }
         whisper_ok = importlib.util.find_spec("faster_whisper") is not None
-        cuda_available = bool(gpu_vram.get("available")) and (importlib.util.find_spec("torch") is not None)
-        gpu_name = str(gpu_vram.get("name", "")) if cuda_available else ""
+        cuda_available = hw_snap.cuda_available
+        gpu_name = hw_snap.gpu_name if cuda_available else ""
         diffusers_ok = (
             importlib.util.find_spec("diffusers") is not None
             and importlib.util.find_spec("accelerate") is not None
@@ -527,21 +552,27 @@ def create_app(
         return {
             "timezone_offset": cfg.schedule_timezone_offset,
             "gpu_vram": gpu_vram,
+            "hardware": hw_snap.to_dict(),
+            "optimization_plan": hw_plan.to_dict(),
             "services": {
-                "ffmpeg": {"ok": ffmpeg_ok, "path": ff_path},
+                "ffmpeg": {"ok": ffmpeg_ok, "path": ff_path, "encoders": hw_snap.available_encoders},
                 "ffprobe": {"ok": fp_path is not None, "path": fp_path or "ffmpeg fallback"},
                 "ollama": {"ok": ollama_ok, "base_url": cfg.llm_base_url, "model": cfg.llm_model},
                 "piper": {"ok": bool(piper_exe and piper_model_exists), "backend": cfg.tts_backend},
                 "whisper": {
                     "ok": whisper_ok,
-                    "model": cfg.whisper_model,
-                    "device": cfg.whisper_device,
+                    "model": hw_plan.whisper_model,
+                    "device": hw_plan.whisper_device,
+                    "compute_type": hw_plan.whisper_compute_type,
                     "cuda_available": cuda_available,
                     "gpu_name": gpu_name,
                 },
                 "diffusers": {
                     "ok": diffusers_ok,
                     "model": cfg.sdxl_model_id,
+                    "device": hw_plan.diffusers_device,
+                    "steps": hw_plan.diffusers_steps,
+                    "resolution": f"{hw_plan.diffusers_width}x{hw_plan.diffusers_height}",
                     "commercial_safe_mode": cfg.commercial_safe_mode,
                 },
                 "yt_dlp": {"ok": ytdlp_ok},
@@ -554,6 +585,35 @@ def create_app(
                 **store.get_dashboard_stats(),
                 "max_daily_api_uploads": cfg.max_daily_api_uploads,
             },
+        }
+
+    @app.get("/api/hardware")
+    def api_get_hardware():
+        try:
+            ff_path = resolve_ffmpeg_bin(cfg.ffmpeg_bin)
+        except RuntimeError:
+            ff_path = ""
+        snap = detect_hardware(
+            override=getattr(cfg, "hardware_profile", "auto"),  # type: ignore[arg-type]
+            ffmpeg_bin=ff_path,
+        )
+        return {
+            "hardware": snap.to_dict(),
+            "optimization_plan": build_optimization_plan(snap).to_dict(),
+        }
+
+    @app.post("/api/hardware/profile")
+    def api_set_hardware_profile(req: HardwareProfileRequest):
+        saved = save_hardware_override(hw_profile_file, req.profile)
+        cfg.hardware_profile = saved
+        try:
+            ff_path = resolve_ffmpeg_bin(cfg.ffmpeg_bin)
+        except RuntimeError:
+            ff_path = ""
+        snap = detect_hardware(override=saved, ffmpeg_bin=ff_path)
+        return {
+            "hardware": snap.to_dict(),
+            "optimization_plan": build_optimization_plan(snap).to_dict(),
         }
 
     @app.get("/api/jobs")

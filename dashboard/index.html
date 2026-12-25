@@ -3,160 +3,183 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>YT Shorts Local Studio &amp; Autopilot</title>
+  <title>YT Shorts Local Studio // V2</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
+  <div class="ambient-glow" aria-hidden="true"></div>
+
   <header class="topbar">
     <div class="brand">
-      <div class="brand-dot"></div>
+      <span class="beacon" id="live-beacon" aria-hidden="true"></span>
       <div>
-        <h1>YT Shorts Local Studio</h1>
-        <p class="subtitle">100% Local AI Pipeline &bull; Single-GPU Safe Queue &bull; Autopilot</p>
+        <div class="brand-row">
+          <h1>YT SHORTS STUDIO</h1>
+          <span class="tag-mono">LOCAL // V2</span>
+        </div>
+        <p class="subtitle">Zero-Cloud AI Pipeline &middot; Adaptive CPU / iGPU / dGPU Engine</p>
       </div>
     </div>
-    <div class="topbar-actions">
-      <span id="tz-badge" class="badge badge-muted">Local TZ</span>
-      <button id="btn-refresh-all" class="btn btn-secondary" type="button">Refresh</button>
+
+    <div class="topbar-right">
+      <div class="hw-switcher" role="group" aria-label="Hardware Compute Profile">
+        <span class="hw-label">COMPUTE</span>
+        <button class="hw-btn" data-hw="auto" type="button">AUTO</button>
+        <button class="hw-btn" data-hw="cpu" type="button">CPU</button>
+        <button class="hw-btn" data-hw="igpu" type="button">iGPU</button>
+        <button class="hw-btn" data-hw="dgpu" type="button">dGPU</button>
+      </div>
+      <span id="tz-badge" class="pill-mono">TZ --</span>
+      <button id="btn-refresh-all" class="btn btn-ghost" type="button">Sync</button>
     </div>
   </header>
 
-  <main class="container">
-    <!-- 1. Overview & Health Strip -->
-    <section class="card health-strip" aria-label="System Health">
-      <div class="health-grid">
-        <div class="vram-box">
-          <div class="vram-header">
-            <span class="label">GPU VRAM</span>
-            <span id="vram-text" class="mono">Checking...</span>
-          </div>
-          <div class="progress-track">
-            <div id="vram-bar" class="progress-fill" style="width: 0%"></div>
-          </div>
-          <div id="gpu-name" class="muted small">Detecting GPU...</div>
+  <main class="shell">
+    <!-- 01 // TELEMETRY & COMPUTE HERO -->
+    <section class="bento-hero" aria-label="System Telemetry">
+      <article class="panel compute-panel">
+        <div class="panel-kicker">
+          <span id="hw-tier-pill" class="tier-pill">DETECTING</span>
+          <span id="vram-text" class="mono muted">--</span>
         </div>
+        <h2 id="gpu-name" class="display-sm">Probing Hardware...</h2>
+        <div class="meter-track"><div id="vram-bar" class="meter-fill"></div></div>
+        <div class="compute-meta">
+          <span id="hw-plan-note" class="mono tiny muted">Loading optimization plan...</span>
+          <span id="ram-text" class="mono tiny muted"></span>
+        </div>
+      </article>
 
-        <div class="pills-box">
-          <div class="label">Services &amp; OAuth</div>
-          <div id="service-pills" class="pill-row"></div>
+      <article class="panel services-panel">
+        <div class="panel-kicker">
+          <span>SERVICES &amp; OAUTH</span>
+          <span id="enc-badge" class="mono tiny muted">ENC: --</span>
         </div>
+        <div id="service-pills" class="service-grid"></div>
+      </article>
 
-        <div class="kpi-row">
-          <div class="kpi">
-            <span class="kpi-value" id="kpi-scheduled">0</span>
-            <span class="kpi-label">Scheduled</span>
-          </div>
-          <div class="kpi">
-            <span class="kpi-value" id="kpi-today">0 / 6</span>
-            <span class="kpi-label">API Today</span>
-          </div>
-          <div class="kpi">
-            <span class="kpi-value" id="kpi-compliance">0</span>
-            <span class="kpi-label">Avg Score</span>
-          </div>
-          <div class="kpi">
-            <span class="kpi-value" id="kpi-quarantined">0</span>
-            <span class="kpi-label">Quarantined</span>
-          </div>
-        </div>
-      </div>
+      <article class="panel kpi-panel">
+        <div class="kpi"><span class="kpi-num" id="kpi-scheduled">0</span><span class="kpi-lbl">Scheduled</span></div>
+        <div class="kpi"><span class="kpi-num" id="kpi-today">0/6</span><span class="kpi-lbl">API Today</span></div>
+        <div class="kpi"><span class="kpi-num" id="kpi-compliance">0</span><span class="kpi-lbl">Avg Score</span></div>
+        <div class="kpi"><span class="kpi-num" id="kpi-quarantined">0</span><span class="kpi-lbl">Quarantine</span></div>
+      </article>
     </section>
 
-    <!-- 2. Run & Live Logs Panel -->
-    <section class="grid-two">
-      <div class="card">
-        <div class="card-header">
-          <h2>Run Pipeline (Single-GPU FIFO)</h2>
-          <label class="toggle-wrap">
-            <input type="checkbox" id="dry-run-toggle" checked />
-            <span>Dry-Run (No Upload)</span>
+    <!-- 02 // PIPELINE DECK & LIVE CONSOLE -->
+    <section class="split-deck">
+      <article class="panel">
+        <div class="panel-head">
+          <div>
+            <span class="eyebrow">01 / PRODUCTION DECK</span>
+            <h2>Trigger Pipeline</h2>
+          </div>
+          <label class="switch-pill" title="Simulate without uploading to YouTube">
+            <input type="checkbox" id="dry-run-toggle" />
+            <span class="switch-track"></span>
+            <span id="dry-run-label">LIVE UPLOAD</span>
           </label>
         </div>
 
-        <div class="controls-stack">
-          <div class="action-row">
-            <div class="action-meta">
-              <strong>Streamer Clip</strong>
-              <span class="muted small">Clips real live stream VODs &amp; adds commentary</span>
+        <div class="deck-list">
+          <div class="deck-item">
+            <div class="deck-info">
+              <span class="deck-idx">01</span>
+              <div>
+                <strong>Streamer Clip</strong>
+                <p>VOD peak detection + transformative commentary</p>
+              </div>
             </div>
-            <div class="action-inputs">
-              <select id="streamer-select">
-                <option value="">Auto-Rotate Watchlist</option>
+            <div class="deck-controls">
+              <select id="streamer-select" aria-label="Streamer"><option value="">Auto-Rotate</option></select>
+              <input id="streamer-count" type="number" min="1" max="10" value="3" aria-label="Count" />
+              <button class="btn btn-lime" data-action="clip_streamer" type="button">Run</button>
+            </div>
+          </div>
+
+          <div class="deck-item">
+            <div class="deck-info">
+              <span class="deck-idx">02</span>
+              <div>
+                <strong>Kids AI Storybook</strong>
+                <p>Milo &amp; Pip adaptive diffusion + narrated scenes</p>
+              </div>
+            </div>
+            <div class="deck-controls">
+              <select id="kids-genre" aria-label="Kids genre">
+                <option value="auto">Auto</option>
+                <option value="story">Story</option>
+                <option value="fun_fact">Fun Fact</option>
               </select>
-              <input id="streamer-count" type="number" min="1" max="10" value="3" title="Clip count" />
-              <button class="btn btn-primary" data-action="clip_streamer" type="button">Run Streamer</button>
+              <button class="btn btn-lime" data-action="kids" type="button">Run</button>
             </div>
           </div>
 
-          <div class="action-row">
-            <div class="action-meta">
-              <strong>Kids AI Short</strong>
-              <span class="muted small">Milo &amp; Pip Diffusers + TTS (Made for Kids)</span>
+          <div class="deck-item">
+            <div class="deck-info">
+              <span class="deck-idx">03</span>
+              <div>
+                <strong>Judge Jumbo Comedy</strong>
+                <p>3D animal startup pitch skit (General audience)</p>
+              </div>
             </div>
-            <div class="action-inputs">
-              <select id="kids-genre">
-                <option value="auto">Genre: Auto</option>
-                <option value="story">Genre: Story</option>
-                <option value="fun_fact">Genre: Fun Fact</option>
-              </select>
-              <button class="btn btn-primary" data-action="kids" type="button">Run Kids</button>
+            <div class="deck-controls">
+              <button class="btn btn-lime" data-action="comedy" type="button">Run</button>
             </div>
           </div>
 
-          <div class="action-row">
-            <div class="action-meta">
-              <strong>Judge Jumbo Comedy</strong>
-              <span class="muted small">3D Animal Startup Pitch Skit (General)</span>
+          <div class="deck-item">
+            <div class="deck-info">
+              <span class="deck-idx">04</span>
+              <div>
+                <strong>Analytics &amp; Full Batch</strong>
+                <p>Sync retention metrics or run all profiles FIFO</p>
+              </div>
             </div>
-            <div class="action-inputs">
-              <button class="btn btn-primary" data-action="comedy" type="button">Run Comedy</button>
-            </div>
-          </div>
-
-          <div class="action-row">
-            <div class="action-meta">
-              <strong>Analytics &amp; Full Batch</strong>
-              <span class="muted small">Sync retention metrics or run all profiles sequentially</span>
-            </div>
-            <div class="action-inputs">
-              <select id="sync-profile">
+            <div class="deck-controls">
+              <select id="sync-profile" aria-label="Sync profile">
                 <option value="streamers">streamers</option>
                 <option value="comedy">comedy</option>
                 <option value="kids">kids</option>
               </select>
-              <button class="btn btn-secondary" data-action="sync_analytics" type="button">Sync Analytics</button>
-              <button class="btn btn-accent" data-action="run_all" type="button">Run All Profiles</button>
+              <button class="btn btn-ghost" data-action="sync_analytics" type="button">Sync</button>
+              <button class="btn btn-ink" data-action="run_all" type="button">Run All</button>
             </div>
           </div>
         </div>
-      </div>
+      </article>
 
-      <div class="card logs-card">
-        <div class="card-header">
-          <h2>Queue &amp; Live Console</h2>
-          <span id="queue-indicator" class="badge badge-muted">Idle</span>
+      <article class="panel console-panel">
+        <div class="panel-head">
+          <div>
+            <span class="eyebrow">02 / FIFO WORKER</span>
+            <h2>Queue &amp; Live Stream</h2>
+          </div>
+          <span id="queue-indicator" class="pill-mono">IDLE</span>
         </div>
-        <div id="tasks-list" class="tasks-list"></div>
-        <pre id="task-logs" class="log-console">Select or start a task to stream live logs...</pre>
-      </div>
+        <div id="tasks-list" class="queue-strip"></div>
+        <div id="task-logs" class="terminal" role="log" aria-live="polite">
+          <div class="log-line muted">Ready. Launch a pipeline job to stream live output...</div>
+        </div>
+      </article>
     </section>
 
-    <!-- 3. Shorts Gallery & Quarantine Reviewer -->
-    <section class="card">
-      <div class="card-header wrap-gap">
+    <!-- 03 // 9:16 SCREENING ROOM -->
+    <section class="panel">
+      <div class="panel-head wrap">
         <div>
-          <h2>Shorts Gallery &amp; Quarantine Reviewer</h2>
-          <p class="muted small">Inline 9:16 video preview with compliance &amp; schedule metadata</p>
+          <span class="eyebrow">03 / SCREENING ROOM</span>
+          <h2>Shorts Gallery &amp; Quarantine</h2>
         </div>
         <div class="filter-bar">
-          <select id="filter-profile">
+          <select id="filter-profile" aria-label="Filter profile">
             <option value="">All Profiles</option>
             <option value="streamers">streamers</option>
             <option value="comedy">comedy</option>
             <option value="kids">kids</option>
             <option value="default">default</option>
           </select>
-          <select id="filter-status">
+          <select id="filter-status" aria-label="Filter status">
             <option value="">All Statuses</option>
             <option value="scheduled">scheduled</option>
             <option value="dry_run_scheduled">dry_run_scheduled</option>
@@ -166,81 +189,83 @@
           </select>
         </div>
       </div>
-      <div id="gallery-grid" class="gallery-grid"></div>
+      <div id="gallery-grid" class="reel-grid"></div>
     </section>
 
-    <!-- 4. Autopilot & Analytics Panel -->
-    <section class="grid-two">
-      <div class="card">
-        <div class="card-header">
-          <h2>Daily Autopilot Scheduler</h2>
-          <label class="toggle-wrap">
+    <!-- 04 // AUTOPILOT & RETENTION -->
+    <section class="split-deck">
+      <article class="panel">
+        <div class="panel-head">
+          <div>
+            <span class="eyebrow">04 / AUTOMATION</span>
+            <h2>Daily Autopilot</h2>
+          </div>
+          <label class="switch-pill">
             <input type="checkbox" id="ap-enabled" />
-            <span>Autopilot Enabled</span>
+            <span class="switch-track"></span>
+            <span>ARMED</span>
           </label>
         </div>
 
-        <form id="autopilot-form" class="autopilot-form">
-          <div class="form-row">
-            <label for="ap-times">Daily Local Times (HH:MM, comma-separated)</label>
+        <form id="autopilot-form" class="ap-form">
+          <div class="field">
+            <label for="ap-times">Local Trigger Times (HH:MM, comma-separated)</label>
             <input id="ap-times" type="text" value="09:00, 18:00" placeholder="09:00, 18:00" />
           </div>
 
-          <div class="form-row">
-            <span class="label">Enabled Profiles</span>
-            <div class="checkbox-row">
-              <label><input type="checkbox" name="ap-profile" value="streamers" checked /> streamers</label>
-              <label><input type="checkbox" name="ap-profile" value="comedy" checked /> comedy</label>
-              <label><input type="checkbox" name="ap-profile" value="kids" checked /> kids</label>
+          <div class="field">
+            <span class="field-lbl">Active Profiles</span>
+            <div class="check-group">
+              <label class="chip-check"><input type="checkbox" name="ap-profile" value="streamers" checked /><span>streamers</span></label>
+              <label class="chip-check"><input type="checkbox" name="ap-profile" value="comedy" checked /><span>comedy</span></label>
+              <label class="chip-check"><input type="checkbox" name="ap-profile" value="kids" checked /><span>kids</span></label>
             </div>
           </div>
 
-          <div class="form-row split">
-            <label><input type="checkbox" id="ap-sync" checked /> Sync Analytics First</label>
-            <label><input type="checkbox" id="ap-dry-run" /> Autopilot Dry-Run</label>
+          <div class="field-row">
+            <label class="chip-check"><input type="checkbox" id="ap-sync" checked /><span>Sync Analytics First</span></label>
+            <label class="chip-check"><input type="checkbox" id="ap-dry-run" /><span>Dry-Run Only</span></label>
           </div>
 
-          <div class="form-row split">
-            <label for="ap-count">Streamer Clips per Run</label>
+          <div class="field-row between">
+            <label for="ap-count" class="field-lbl">Streamer Clips / Run</label>
             <input id="ap-count" type="number" min="1" max="10" value="3" />
           </div>
 
-          <div class="form-actions">
-            <button class="btn btn-primary" type="submit">Save Autopilot Config</button>
-            <span id="ap-save-msg" class="muted small"></span>
+          <div class="field-row">
+            <button class="btn btn-lime" type="submit">Save Schedule</button>
+            <span id="ap-save-msg" class="mono tiny lime"></span>
           </div>
         </form>
-      </div>
+      </article>
 
-      <div class="card">
-        <div class="card-header">
-          <h2>Retention &amp; LLM Guidance</h2>
-          <select id="analytics-profile">
+      <article class="panel">
+        <div class="panel-head">
+          <div>
+            <span class="eyebrow">05 / INTELLIGENCE</span>
+            <h2>Retention &amp; LLM Guidance</h2>
+          </div>
+          <select id="analytics-profile" aria-label="Analytics profile">
             <option value="">All Profiles</option>
             <option value="streamers">streamers</option>
             <option value="comedy">comedy</option>
             <option value="kids">kids</option>
           </select>
         </div>
-        <div id="analytics-guidance" class="guidance-box">Loading retention guidance...</div>
+        <div id="analytics-guidance" class="guidance-callout">Loading retention guidance...</div>
         <div class="table-wrap">
-          <table class="metrics-table">
+          <table class="data-table">
             <thead>
-              <tr>
-                <th>Video Title</th>
-                <th>Profile</th>
-                <th>Views</th>
-                <th>Likes</th>
-                <th>Avg %</th>
-              </tr>
+              <tr><th>Title</th><th>Profile</th><th>Views</th><th>Likes</th><th>Avg %</th></tr>
             </thead>
             <tbody id="analytics-tbody"></tbody>
           </table>
         </div>
-      </div>
+      </article>
     </section>
   </main>
 
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="/static/app.js"></script>
 </body>
 </html>

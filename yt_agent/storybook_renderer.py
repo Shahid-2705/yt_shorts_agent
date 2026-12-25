@@ -136,20 +136,28 @@ class StorybookRenderer:
         output_path: Path,
         tail_args: List[str],
     ) -> None:
+        from .hardware import build_optimization_plan, detect_hardware
+
+        hw_override = getattr(self.settings, "hardware_profile", "auto")
+        snap = detect_hardware(override=hw_override, ffmpeg_bin=ff)  # type: ignore[arg-type]
+        plan = build_optimization_plan(snap)
         if self.settings.video_codec == "auto":
-            proc = subprocess.run(
-                [ff, "-hide_banner", "-encoders"],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                timeout=5,
-            )
-            codec_plan = ["h264_nvenc", "libx264"] if b"h264_nvenc" in proc.stdout else ["libx264"]
+            codec_plan = list(plan.ffmpeg_codec_plan)
         else:
             codec_plan = [self.settings.video_codec]
 
         last_err = ""
         for codec in codec_plan:
-            cmd = [*base_cmd, *_codec_args(codec), *tail_args, str(output_path)]
+            cmd = [
+                *base_cmd,
+                *_codec_args(
+                    codec,
+                    x264_preset=plan.ffmpeg_x264_preset,
+                    x264_crf=plan.ffmpeg_x264_crf,
+                ),
+                *tail_args,
+                str(output_path),
+            ]
             proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             if proc.returncode == 0:
                 return

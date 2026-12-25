@@ -73,6 +73,7 @@ class YouTubeShortsAgent:
             ffmpeg_bin=settings.ffmpeg_bin,
             ffprobe_bin=settings.ffprobe_bin,
             clip_layout=settings.clip_layout,
+            hardware_profile=getattr(settings, "hardware_profile", "auto"),
         )
         self.uploader = uploader or YouTubeUploader(settings)
         self.store = store or AnalyticsStore(settings.db_path)

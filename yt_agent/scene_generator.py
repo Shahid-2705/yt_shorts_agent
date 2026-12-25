@@ -1,4 +1,4 @@
-"""Local diffusers scene image generator with commercial-safe guardrails and 8 GB VRAM lifecycle."""
+"""Local diffusers scene image generator optimized for CPU-only, iGPU (XPU/DirectML/MPS), and dGPU."""
 
 from __future__ import annotations
 
@@ -7,7 +7,12 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List
 
-from .config import Settings, is_non_commercial_image_model
+from .config import (
+    COMMERCIAL_DEFAULT_IMAGE_STEPS,
+    Settings,
+    is_non_commercial_image_model,
+)
+from .hardware import build_optimization_plan, detect_hardware
 from .state import KidsEpisodePlan
 
 
@@ -20,14 +25,19 @@ def _release_torch_vram() -> None:
             torch.cuda.empty_cache()
             if hasattr(torch.cuda, "ipc_collect"):
                 torch.cuda.ipc_collect()
+        if hasattr(torch, "xpu") and torch.xpu.is_available():
+            torch.xpu.empty_cache()
+        if hasattr(torch, "mps") and hasattr(torch.mps, "empty_cache"):
+            torch.mps.empty_cache()
     except (ImportError, OSError):
         pass
 
 
 class SceneImageGenerator:
-    """Generates vertical 576x1024 keyframes using a configurable diffusers model (e.g. segmind/SSD-1B)."""
+    """Generates vertical keyframes using a configurable diffusers model tuned per hardware tier."""
 
     def __init__(self, settings: Settings) -> None:
+        self.hardware_profile = getattr(settings, "hardware_profile", "auto")
         self.commercial_safe_mode = settings.commercial_safe_mode
         self.model_id = settings.sdxl_model_id
         self.steps = settings.sdxl_steps
@@ -57,6 +67,28 @@ class SceneImageGenerator:
                 "— verify upstream model license before commercial use."
             )
 
+    def _resolve_device_and_params(self) -> Dict[str, Any]:
+        snap = detect_hardware(override=self.hardware_profile)  # type: ignore[arg-type]
+        plan = build_optimization_plan(snap)
+
+        # Only override steps/resolution when still at default commercial settings so custom overrides stay intact.
+        steps = plan.diffusers_steps if self.steps == COMMERCIAL_DEFAULT_IMAGE_STEPS else self.steps
+        width = plan.diffusers_width if (self.width == 576 and self.height == 1024) else self.width
+        height = plan.diffusers_height if (self.width == 576 and self.height == 1024) else self.height
+
+        return {
+            "tier": snap.active_tier,
+            "device": plan.diffusers_device,
+            "dtype_name": plan.diffusers_dtype,
+            "steps": steps,
+            "width": width,
+            "height": height,
+            "offload": plan.diffusers_offload,
+            "vae_tiling": plan.diffusers_vae_tiling,
+            "use_dpm": plan.diffusers_use_dpm_solver,
+            "cpu_threads": snap.optimal_threads,
+        }
+
     def generate_scenes(
         self,
         plan: KidsEpisodePlan,
@@ -64,15 +96,42 @@ class SceneImageGenerator:
         job_id: str,
         negative_prompt_override: str = "",
     ) -> Dict[str, Any]:
-        """Generates PNG frames for every scene in plan, then immediately frees VRAM."""
+        """Generates PNG frames for every scene in plan, then immediately frees VRAM/RAM."""
         self.validate_model_license()
         import torch
         from diffusers import AutoPipelineForText2Image
 
         output_dir.mkdir(parents=True, exist_ok=True)
-        use_cuda = torch.cuda.is_available()
-        dtype = torch.float16 if use_cuda else torch.float32
-        device = "cuda" if use_cuda else "cpu"
+        rt = self._resolve_device_and_params()
+        device_label: str = rt["device"]
+        use_cuda = device_label == "cuda" and torch.cuda.is_available()
+
+        torch_device: Any = "cpu"
+        dtype = torch.float32
+        if use_cuda:
+            torch_device = "cuda"
+            dtype = torch.float16
+        elif device_label == "xpu" and hasattr(torch, "xpu") and torch.xpu.is_available():
+            torch_device = "xpu"
+            dtype = torch.float16
+        elif device_label == "mps" and hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+            torch_device = "mps"
+            dtype = torch.float16
+        elif device_label == "dml":
+            try:
+                import torch_directml
+
+                torch_device = torch_directml.device()
+                dtype = torch.float16
+            except Exception:
+                torch_device = "cpu"
+                device_label = "cpu"
+                dtype = torch.float32
+        else:
+            device_label = "cpu"
+            torch_device = "cpu"
+            dtype = torch.float32
+            torch.set_num_threads(max(1, int(rt["cpu_threads"])))
 
         negative_prompt = (
             negative_prompt_override.strip()
@@ -97,7 +156,7 @@ class SceneImageGenerator:
                 torch.cuda.reset_peak_memory_stats()
 
             load_kwargs: Dict[str, Any] = {"torch_dtype": dtype}
-            if use_cuda:
+            if dtype == torch.float16:
                 load_kwargs["variant"] = "fp16"
 
             try:
@@ -106,27 +165,49 @@ class SceneImageGenerator:
                 load_kwargs.pop("variant", None)
                 pipe = AutoPipelineForText2Image.from_pretrained(self.model_id, **load_kwargs)
 
-            if use_cuda and hasattr(pipe, "enable_model_cpu_offload"):
-                # Keeps peak VRAM ~5.3 GB (strictly under 8 GB alongside Windows DWM)
-                pipe.enable_model_cpu_offload()
+            # Fast DPM++ 2M Karras scheduler cuts steps ~20-40% with crisp detail across all tiers
+            if rt["use_dpm"] and self.guidance_scale > 0.0:
+                try:
+                    from diffusers import DPMSolverMultistepScheduler
+
+                    pipe.scheduler = DPMSolverMultistepScheduler.from_config(
+                        pipe.scheduler.config,
+                        use_karras_sigmas=True,
+                    )
+                except Exception:
+                    pass
+
+            if use_cuda:
+                if rt["offload"] == "sequential" and hasattr(pipe, "enable_sequential_cpu_offload"):
+                    pipe.enable_sequential_cpu_offload()
+                elif rt["offload"] == "model" and hasattr(pipe, "enable_model_cpu_offload"):
+                    # Keeps peak VRAM ~5.3 GB (strictly under 8 GB alongside Windows DWM)
+                    pipe.enable_model_cpu_offload()
+                else:
+                    pipe.to("cuda")
             else:
-                pipe.to(device)
+                pipe.to(torch_device)
+
             if hasattr(pipe, "enable_attention_slicing"):
                 pipe.enable_attention_slicing()
             if hasattr(pipe, "enable_vae_slicing"):
                 pipe.enable_vae_slicing()
+            if rt["vae_tiling"] and hasattr(pipe, "enable_vae_tiling"):
+                pipe.enable_vae_tiling()
             if hasattr(pipe, "set_progress_bar_config"):
                 pipe.set_progress_bar_config(disable=True)
 
+            # DirectML / MPS generators must run on CPU to avoid unsupported RNG kernels
+            gen_device = "cuda" if use_cuda else "cpu"
             for scene in plan.scenes:
-                gen = torch.Generator(device=device).manual_seed(plan.seed + scene.scene_id)
+                gen = torch.Generator(device=gen_device).manual_seed(plan.seed + scene.scene_id)
                 result = pipe(
                     prompt=scene.visual_prompt,
                     negative_prompt=negative_prompt,
-                    num_inference_steps=self.steps,
+                    num_inference_steps=rt["steps"],
                     guidance_scale=self.guidance_scale,
-                    width=self.width,
-                    height=self.height,
+                    width=rt["width"],
+                    height=rt["height"],
                     generator=gen,
                 )
                 img = result.images[0]
@@ -149,5 +230,8 @@ class SceneImageGenerator:
             "count": len(generated_paths),
             "elapsed_sec": elapsed_sec,
             "peak_vram_mb": peak_vram_mb,
-            "device": device,
+            "device": device_label,
+            "tier": rt["tier"],
+            "resolution": f"{rt['width']}x{rt['height']}",
+            "steps": rt["steps"],
         }
